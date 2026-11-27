@@ -152,7 +152,6 @@ describe("resume and stop through the real tools and the real headless watcher (
 					{
 						sessionFile,
 						resultsDir,
-						parentSessionId: "test-parent",
 						parent: { parentCwd: dir, warnings: [] },
 						operatorOverride: true,
 					},

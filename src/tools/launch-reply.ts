@@ -9,7 +9,7 @@ type LaunchedChild = Pick<
 	"agent" | "name" | "id" | "modelRef" | "mode" | "verifiedRunDir" | "resultTarget"
 >;
 
-/** The start of the line under a child line that names its report folder; the settle fold keys on it. */
+/** The start of the line under a child line that names its report folder. */
 export const REPORT_FOLDER_PREFIX = "  report folder: ";
 
 /** Owner decision 2026-11-24: where the child's report lands, readable by path after a reopen. */
@@ -28,8 +28,8 @@ function renderReportFolderLine(child: LaunchedChild): string {
  */
 export type ChildDelivery = { report: string } | { waitError: string } | null;
 
-/** The return line of a reply whose every child delivered its report; the settle fold keys on it. */
-export const WAITED_RETURN_LINE = "This call waited for its children; each report follows below.";
+/** The return line of a reply whose every child delivered its report. */
+const WAITED_RETURN_LINE = "This call waited for its children; each report follows below.";
 const PARTLY_WAITED_RETURN_LINE = "Each report of a finished child follows below.";
 
 /** One line per started child: agent, name, run id, the model ref that runs, pane or headless (D23). */

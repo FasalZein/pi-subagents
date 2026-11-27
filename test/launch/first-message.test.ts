@@ -188,7 +188,6 @@ describe("child first message", () => {
 		await resumeSubagentSession(
 			{
 				resultsDir: testResultsDir(),
-				parentSessionId: "test-parent",
 				parent: { parentCwd: process.cwd(), warnings: [] },
 				sessionFile,
 				task: "Follow your instructions.",

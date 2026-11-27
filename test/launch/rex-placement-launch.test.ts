@@ -213,7 +213,6 @@ describe("Rex placement at launch (T71, D28)", () => {
 		const running = await resumeSubagentSession(
 			{
 				resultsDir: testResultsDir(),
-				parentSessionId: "test-parent",
 				parent: { parentCwd: cwd, warnings: [] },
 				sessionFile,
 				task: "resume",

@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import type { RunningSubagent } from "../types.ts";
 import { resultsRoot } from "../vf/run/winner-store.ts";
 import type { ResultStore } from "./result-files.ts";
-import { parseRunId, type ResultRecord, type RunId } from "./result-record.ts";
+import type { ResultRecord } from "./result-record.ts";
 import { renderResult } from "./result-render.ts";
 
 /**
@@ -15,20 +15,6 @@ import { renderResult } from "./result-render.ts";
 export function runReportFolder(running: Pick<RunningSubagent, "verifiedRunDir" | "resultTarget">): string | undefined {
 	if (running.verifiedRunDir) return resultsRoot(running.verifiedRunDir);
 	return running.resultTarget?.reservation.folder;
-}
-
-function parseOrUndefined(value: string): RunId | undefined {
-	try {
-		return parseRunId(value);
-	} catch {
-		return undefined;
-	}
-}
-
-/** The published record of a run id in this session's results, from its file or from memory (D13). */
-export function lookUpRecord(store: ResultStore | undefined, query: string): ResultRecord | undefined {
-	const id = parseOrUndefined(query);
-	return id && store?.read(id);
 }
 
 /**
