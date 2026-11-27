@@ -59,7 +59,7 @@ export function latestVerifiedRecord(runDir: string): ResultRecord | undefined {
  * session store names its reports report-<revision>.md, so this path shape marks a verified run in
  * every reply that names its report, also in a session written before any other marker existed.
  */
-export function isVerifiedReportPath(reportFile: string): boolean {
+function isVerifiedReportPath(reportFile: string): boolean {
 	const folder = dirname(reportFile);
 	return (
 		basename(reportFile) === REPORT_FILE &&

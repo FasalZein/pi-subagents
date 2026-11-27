@@ -227,7 +227,6 @@ async function resumeFailingInteractive(failing: FailingStep): Promise<void> {
 			resumeSubagentSession(
 				{
 					resultsDir,
-					parentSessionId: "test-parent",
 					parent: { parentCwd: dir, warnings: [] },
 					sessionFile,
 					task: "Continue.",
@@ -328,7 +327,6 @@ describe("a failed launch removes what it made (D6)", () => {
 				resumeSubagentSession(
 					{
 						resultsDir,
-						parentSessionId: "test-parent",
 						parent: { parentCwd: dir, warnings: [] },
 						sessionFile,
 						task: "Continue.",
@@ -358,7 +356,6 @@ describe("a started child is never rolled back (D6)", () => {
 			const running = await resumeSubagentSession(
 				{
 					resultsDir: join(testResultsDir(), "t30-metadata-append"),
-					parentSessionId: "test-parent",
 					parent: { parentCwd: tmux.dir, warnings },
 					sessionFile,
 					task: "Continue.",
