@@ -1,24 +1,27 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AssistantMessage, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
 	type AgentSession,
 	createAgentSession,
 	DefaultResourceLoader,
+	type ExtensionAPI,
 	type ExtensionFactory,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { getSessionResultsDir } from "../../src/artifact-storage.ts";
-import { registerDeliveryQueue } from "../../src/runtime/delivery-queue.ts";
 import { ResultStore } from "../../src/runtime/result-files.ts";
 import { publishedResultFields, publishRunResult, type WatchedEnd } from "../../src/runtime/run-result.ts";
 import { wireSubagentSteerBack } from "../../src/runtime/running-registry.ts";
+import subagentsExtension from "../../src/subagents.ts";
 import { registerSubagentCoreTools, type SubagentToolRuntime } from "../../src/tools/subagent-tools.ts";
 import type { RunningSubagent, SubagentResult } from "../../src/types.ts";
 import {
+	afterEach,
 	assert,
+	beforeEach,
 	createTestDir,
 	describe,
 	getLaunchedSubagentResultForTest,
@@ -30,10 +33,41 @@ import { sessionHeader, toolCall, toolResult, user } from "../support/result-fix
 
 // Owner decision 2026-11-27: pi-subagents rewrites no provider request. A change to an already-sent
 // message fails the prefix check of every later thinking block on current Claude models, so the
-// settle fold was removed. A real Pi parent session with a faux Anthropic-messages provider launches
-// one async child through the real launch tool; the child is a fake that publishes its record and
-// report as its watcher does; delivery is production code. Each request is recorded as the list of
-// its message contents (AGENTS.md: details reach only the faux provider).
+// settle fold was removed. A real Pi parent session with a faux Anthropic-messages provider loads the
+// real extension (src/subagents.ts: every event hook, so every request hook, and the delivery queue);
+// only its tools are swapped for the core launch tools over a fake runtime, whose child publishes its
+// record and report as its watcher does. Each request is recorded as the list of its message contents
+// after every context hook (AGENTS.md: details reach only the faux provider).
+
+/** Variables a test runner that is itself a subagent child inherits, and the agent dir the catalog reads. */
+const ENV_KEYS = [
+	"PI_CODING_AGENT_DIR",
+	"PI_DENY_TOOLS",
+	"PI_SUBAGENT_AGENT",
+	"PI_SUBAGENT_PARENT_SESSION",
+	"PI_SUBAGENT_NAME",
+	"PI_SUBAGENT_SESSION",
+	"PI_SUBAGENT_SURFACE",
+	"PI_SUBAGENT_SPAWNABLE",
+	"PI_SUBAGENT_SPAWN_WIDTH_EFFECTIVE",
+	"PI_SUBAGENT_APPEND_SYSTEM_PROMPT",
+	"PI_SUBAGENT_SKILL_VISIBILITY",
+] as const;
+
+/**
+ * The real extension with its tool registration dropped (the fake runtime's core tools stand in):
+ * every other call, each pi.on hook included, reaches Pi unchanged.
+ */
+const realExtensionHooks: ExtensionFactory = (pi) =>
+	subagentsExtension(
+		new Proxy(pi, {
+			get(target, key) {
+				if (key === "registerTool") return () => {};
+				const value = Reflect.get(target, key);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		}) as ExtensionAPI,
+	);
 
 const BRIEF = "BRIEF-TEXT-OF-CHILD-ONE";
 const REPORT = "CHILD-ONE-FULL-REPORT";
@@ -58,9 +92,23 @@ interface Parent {
 	dispose(): Promise<void>;
 }
 
-async function startParent(options: { root?: string; resumeFile?: string } = {}): Promise<Parent> {
+async function startParent(
+	options: {
+		root?: string;
+		resumeFile?: string;
+		/** Another extension's literal whole prompt: the index fallback message turns on. */
+		wholePrompt?: boolean;
+	} = {},
+): Promise<Parent> {
 	const root = options.root ?? createTestDir();
 	const agentDir = join(root, "agent");
+	// The extension registers nothing without a named agent.
+	mkdirSync(join(agentDir, "agents"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "agents", "worker-a.md"),
+		"---\nname: worker-a\ndescription: Do the work\nmode: background\n---\n\nworker-a body.",
+	);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
 	// Anthropic messages: the API whose requests the removed fold rewrote.
 	const faux = fauxProvider({ api: "anthropic-messages" });
 	const requests: unknown[][] = [];
@@ -124,14 +172,14 @@ async function startParent(options: { root?: string; resumeFile?: string } = {})
 		listLaunchableAgents: () => [],
 		muxUnavailableResult: () => ({ content: [{ type: "text", text: "mux" }], details: {} }),
 	};
-	const extension: ExtensionFactory = (pi) => {
-		registerDeliveryQueue(pi);
-		registerSubagentCoreTools(pi, () => true, runtime);
+	const tools: ExtensionFactory = (pi) => registerSubagentCoreTools(pi, () => true, runtime);
+	const wholePrompt: ExtensionFactory = (pi) => {
+		pi.on("before_agent_start", () => ({ systemPrompt: "WHOLE PARENT PROMPT" }));
 	};
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: root,
 		agentDir,
-		extensionFactories: [extension],
+		extensionFactories: [realExtensionHooks, tools, ...(options.wholePrompt ? [wholePrompt] : [])],
 		noExtensions: true,
 		noSkills: true,
 		noPromptTemplates: true,
@@ -225,26 +273,63 @@ function assertSentUnchanged(earlier: unknown[], later: unknown[], form: string)
 	assert.deepEqual(later.slice(0, earlier.length), earlier, `${form}: the earlier messages are sent unchanged`);
 }
 
+/** The last request sends every message the session stored with the content Pi stored (the producer's text). */
+function assertStoredContentSent(parent: Parent, form: string): void {
+	const sent = new Set((parent.requests.at(-1) ?? []).map((content) => JSON.stringify(content)));
+	const stored = parent.session.sessionManager
+		.getBranch()
+		.flatMap((entry) => (entry.type === "message" ? [entry.message] : []))
+		.filter((message) => message.role === "user" || message.role === "assistant" || message.role === "toolResult");
+	assert.ok(stored.length >= 5, `${form}: the branch holds the launch and result turns`);
+	for (const message of stored)
+		assert.ok(sent.has(JSON.stringify(message.content)), `${form}: a stored ${message.role} message is sent as stored`);
+}
+
+/** Each request only appends: every message of a request goes out unchanged in each later one. */
+function assertAppendOnly(requests: unknown[][], form: string): void {
+	for (let index = 1; index < requests.length; index++)
+		assertSentUnchanged(requests[index - 1], requests[index], `${form}, request ${index + 1}`);
+}
+
 describe("no provider request rewrite (owner decision 2026-11-27, settle fold removed)", () => {
-	it("after a finished run and a settle, the launch call and the result message are sent unchanged", async () => {
-		const parent = await startParent();
-		try {
-			const resultRequest = await finishedRun(parent);
-			await parent.session.prompt("next");
-			await parent.session.waitForIdle();
-			assertSentUnchanged(resultRequest, parent.requests.at(-1) ?? [], "next prompt");
-		} finally {
-			await parent.dispose();
+	const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+	beforeEach(() => {
+		for (const key of ENV_KEYS) delete process.env[key];
+	});
+	afterEach(() => {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
 		}
 	});
+
+	for (const wholePrompt of [false, true])
+		it(`after a finished run and a settle, the launch call and the result message are sent unchanged (${wholePrompt ? "with" : "without"} the index fallback message)`, async () => {
+			const parent = await startParent({ wholePrompt });
+			try {
+				const resultRequest = await finishedRun(parent);
+				// The real index hook ran: when another extension's prompt replaced the sections, its fallback
+				// message follows the system message (message 0) in every request.
+				const holdsIndex = JSON.stringify(resultRequest[1]).includes("Helpers: launch with subagent");
+				assert.equal(holdsIndex, wholePrompt, "the index fallback message");
+				await parent.session.prompt("next");
+				await parent.session.waitForIdle();
+				// From the launch turn on, before and after each settle: no request changes an earlier message.
+				assertAppendOnly(parent.requests, "one session");
+				assertStoredContentSent(parent, "one session");
+			} finally {
+				await parent.dispose();
+			}
+		});
 
 	it("an old session that holds subagent_context_fold entries loads and sends its history unchanged", async () => {
 		const parent = await startParent();
 		let file = "";
 		let root = "";
-		let resultRequest: unknown[] = [];
+		let history: unknown[][] = [];
 		try {
-			resultRequest = await finishedRun(parent);
+			await finishedRun(parent);
+			history = parent.requests;
 			const runId = parent.runId();
 			const manager = parent.session.sessionManager;
 			file = manager.getSessionFile() ?? assert.fail("no session file");
@@ -271,7 +356,8 @@ describe("no provider request rewrite (owner decision 2026-11-27, settle fold re
 		try {
 			await reopened.session.prompt("again");
 			await reopened.session.waitForIdle();
-			assertSentUnchanged(resultRequest, reopened.requests.at(-1) ?? [], "reopened session");
+			assertAppendOnly([...history, ...reopened.requests], "reopened session");
+			assertStoredContentSent(reopened, "reopened session");
 		} finally {
 			await reopened.dispose();
 		}
