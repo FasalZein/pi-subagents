@@ -6,7 +6,7 @@ Read `README.md` first: it documents the model, frontmatter, placement policies,
 
 - `bun.lock` is the only tracked lockfile; `package-lock.json` is gitignored.
 - Do not use `git stash` in a linked worktree: the stash list is shared with the main checkout, so a pop can apply another session's entry.
-- A new linked worktree can start without `node_modules`; `bunx tsc --noEmit` then fails with TS2688 and tests with `ERR_MODULE_NOT_FOUND`. Run `bun install --frozen-lockfile` there first.
+- A checkout whose `node_modules` lags `bun.lock` (a new linked worktree, or the main checkout after a merge added a dependency) fails `bunx tsc --noEmit` (TS2688, or TS7006 in the Hegel property tests) and tests (`ERR_MODULE_NOT_FOUND`). Run `bun install --frozen-lockfile` there first.
 - The owner's Pi loads the main checkout of this repo as its pi-subagents package (switch of 2026-11-19; undo: `~/.pi/artifacts/pi-subagents/switch/fork-switch.sh restore`). A merge into `feat/context-rework` changes what every new Pi session on this Mac loads.
 - When editing README.md: `test/tools/workflow-recipe.test.ts` parses it (the only suite that does), so run that test.
 - `.gitignore` ignores `docs/`, but `docs/specs/context-rework.md` is tracked: commit it by path; `git add -A` with `docs` aborts.
