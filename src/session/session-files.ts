@@ -198,8 +198,16 @@ export function seedSubagentSessionFile(
 		// surviving entries. getBranch walks parentId links, so dropping an entry
 		// without re-linking leaves the next entry pointing at a missing id and
 		// silently truncates the fork's inherited context at that point.
+		// A compaction keeps the context from its firstKeptEntryId, and Pi may put
+		// that on a dropped entry: a custom message is a cut point, and a
+		// context-free custom entry before one is pulled into the kept range. A
+		// dropped id therefore moves to the next surviving entry, which is the
+		// compaction itself when nothing between survives (Pi then keeps nothing
+		// before it, as the parent's context does).
 		const rawBranch = parentManager.getBranch(leafId);
 		const branch: Array<Record<string, unknown>> = [];
+		const movedTo = new Map<string, string>();
+		let droppedSinceSurvivor: string[] = [];
 		let prevId: string | null = null;
 		for (const entry of rawBranch) {
 			const customType = (entry as { customType?: unknown }).customType;
@@ -211,13 +219,25 @@ export function seedSubagentSessionFile(
 				customType === "subagent_roster" ||
 				customType === SUBAGENT_LAUNCH_METADATA_CUSTOM_TYPE ||
 				customType === AGENT_INDEX_UPDATE_MESSAGE_TYPE
-			)
+			) {
+				droppedSinceSurvivor.push(entry.id);
 				continue;
+			}
 			const e = withoutParentIndex(entry as unknown as Record<string, unknown>) as Record<string, unknown> & {
 				id?: unknown;
 				parentId?: unknown;
+				firstKeptEntryId?: unknown;
 			};
-			branch.push({ ...e, ...(typeof e.id === "string" ? { parentId: prevId } : {}) });
+			if (typeof e.id === "string") {
+				for (const dropped of droppedSinceSurvivor) movedTo.set(dropped, e.id);
+				droppedSinceSurvivor = [];
+			}
+			const keptFrom = typeof e.firstKeptEntryId === "string" ? movedTo.get(e.firstKeptEntryId) : undefined;
+			branch.push({
+				...e,
+				...(typeof e.id === "string" ? { parentId: prevId } : {}),
+				...(e.type === "compaction" && keptFrom ? { firstKeptEntryId: keptFrom } : {}),
+			});
 			if (typeof e.id === "string") prevId = e.id;
 		}
 		if (branch.length === 0) {

@@ -29,6 +29,7 @@ import {
 	waitForSubagentForTest,
 	writeFileSync,
 } from "../support/index.ts";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AGENT_INDEX_SECTION_NAME } from "../../src/agents/index-section.ts";
 import { AGENT_INDEX_UPDATE_MESSAGE_TYPE } from "../../src/agents/index-session-state.ts";
 import {
@@ -323,6 +324,64 @@ describe("fork session launch behavior", () => {
 		assert.deepEqual(seeded.find((entry) => entry.id === "sys-001")?.message.sections, { preamble: "Base" });
 		assert.deepEqual(seeded.find((entry) => entry.id === "cmp-001")?.systemMessage.sections, { preamble: "Base" });
 	});
+
+	// Requirement (closure review P1 of b3e313b): Pi's compactor may start the kept range on a custom
+	// message (isCutPointMessage accepts role custom) or on a context-free custom entry before it
+	// (findCutPoint's backward scan). The seed drops all three kinds; the child must keep what the
+	// parent keeps, as Pi's own buildSessionContext reads both files.
+	const droppedKinds = [
+		{ type: "custom_message", customType: AGENT_INDEX_UPDATE_MESSAGE_TYPE, content: "idx", display: false, details: { section: null } },
+		{ type: "custom_message", customType: "subagent_roster", content: "Sub-agents: bob", display: false },
+		{ type: "custom", customType: "pi-subagents_launch_metadata", data: { agent: "ancestor" } },
+	];
+	for (const dropped of droppedKinds)
+		for (const survivorBefore of [true, false])
+			it(`keeps the parent's kept range when a compaction keeps from a dropped ${dropped.customType} entry (${survivorBefore ? "a kept reply follows" : "nothing else kept"})`, () => {
+				const dir = createTestDir();
+				const parent = join(dir, "parent.jsonl");
+				const child = join(dir, "child.jsonl");
+				const at = (second: number) => `2026-08-07T20:00:${String(second).padStart(2, "0")}.000Z`;
+				const message = (id: string, parentId: string, second: number, role: string, text: string) => ({
+					type: "message",
+					id,
+					parentId,
+					timestamp: at(second),
+					message: { role, content: [{ type: "text", text }], timestamp: second },
+				});
+				const system = { role: "system", content: "", sections: { preamble: "Base" }, timestamp: 1 };
+				const entries = [
+					{ ...SESSION_HEADER, cwd: dir, timestamp: at(0) },
+					{ type: "message", id: "sys-001", parentId: null, timestamp: at(1), message: system },
+					message("user-001", "sys-001", 2, "user", "old work"),
+					message("asst-001", "user-001", 3, "assistant", "old reply"),
+					{ ...dropped, id: "drop-001", parentId: "asst-001", timestamp: at(4) },
+					...(survivorBefore
+						? [message("user-002", "drop-001", 5, "user", "recent work"), message("asst-002", "user-002", 6, "assistant", "KEPT REPLY")]
+						: []),
+					{
+						type: "compaction",
+						id: "cmp-001",
+						parentId: survivorBefore ? "asst-002" : "drop-001",
+						timestamp: at(7),
+						summary: "summary",
+						firstKeptEntryId: "drop-001",
+						tokensBefore: 10,
+						systemMessage: system,
+					},
+					message("user-003", "cmp-001", 8, "user", "after"),
+				];
+				writeFileSync(parent, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+				seedSubagentSessionFileForTest("fork", parent, child, dir, { activeLeafId: "user-003" });
+
+				const droppedTypes = new Set(droppedKinds.map((kind) => kind.customType));
+				const expected = SessionManager.open(parent)
+					.buildSessionContext()
+					.messages.filter((m) => !(m.role === "custom" && droppedTypes.has(m.customType)));
+				const actual = SessionManager.open(child).buildSessionContext().messages;
+				assert.equal(JSON.stringify(actual).includes("KEPT REPLY"), survivorBefore);
+				assert.deepEqual(actual, expected);
+			});
 
 	// Requirement (review P1, 2026-11-24): a fork child never inherits the parent's root-only AGENTS.md blocks.
 	it("drops the parent's root-only blocks from inherited system messages and compaction state", () => {

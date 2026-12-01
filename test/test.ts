@@ -104,6 +104,7 @@ import "./runtime/no-session-result.test.ts";
 import "./runtime/coordinator-turn-hardening.test.ts";
 import "./runtime/index-prompt-hooks.test.ts";
 import "./runtime/index-prompt-freeze-e2e.test.ts";
+import "./runtime/index-session-state.property.test.ts";
 import "./runtime/background-watch.test.ts";
 import "./runtime/background-watch-timeout.test.ts";
 import "./runtime/run-phase.test.ts";

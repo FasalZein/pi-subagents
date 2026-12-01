@@ -176,6 +176,20 @@ function updates(open: OpenSession): UpdateEntry[] {
 		);
 }
 
+/**
+ * A context without what the fork seed leaves out: index update messages and the index section
+ * of system messages (session-files.ts withoutParentIndex).
+ */
+function withoutIndexMessages(messages: readonly unknown[]): unknown[] {
+	return messages.flatMap((raw) => {
+		const message = raw as { role: string; customType?: string; sections?: Record<string, unknown> };
+		if (message.role === "custom" && message.customType === AGENT_INDEX_UPDATE_MESSAGE_TYPE) return [];
+		if (message.role !== "system" || !message.sections || !("index" in message.sections)) return [message];
+		const { index: _index, ...sections } = message.sections;
+		return [{ ...message, sections }];
+	});
+}
+
 describe("agent index across a session (real Pi session)", () => {
 	const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 	beforeEach(() => {
@@ -310,6 +324,40 @@ describe("agent index across a session (real Pi session)", () => {
 				await open.dispose();
 			}
 		});
+
+	// A compaction may keep from an update message (Pi's cut point accepts a custom message), and
+	// the fork seed drops update messages: the child must still keep the parent's kept range
+	// (closure review P1 of b3e313b).
+	it("keeps the parent's kept range in a fork child when the compaction keeps from an update message", async () => {
+		const home = agentRoot();
+		home.writeAgent("worker-a", "Do the work");
+		const parent = await openSession(home, { keepRecentTokens: 50 });
+		let parentFile: string;
+		let parentContext: unknown[];
+		try {
+			await parent.prompt("first");
+			home.writeAgent("worker-b", "Review the work");
+			await parent.prompt("second");
+			const [update] = updates(parent);
+			assert.ok(update);
+			const compaction = await parent.compact();
+			assert.equal(compaction.firstKeptEntryId, update.id, "the kept range starts on the update message");
+			parentContext = parent.session.sessionManager.buildSessionContext().messages;
+			parentFile = parent.file();
+		} finally {
+			await parent.dispose();
+		}
+		const childFile = join(home.root, "child.jsonl");
+		seedSubagentSessionFile("fork", parentFile, childFile, home.root);
+		const childContext = SessionManager.open(childFile).buildSessionContext().messages;
+		const keptReply = parentContext.find((message) => (message as { role: string }).role === "assistant");
+		assert.ok(keptReply, "the parent keeps an assistant reply");
+		assert.ok(
+			childContext.some((message) => JSON.stringify(message) === JSON.stringify(keptReply)),
+			"the child keeps the parent's kept assistant reply",
+		);
+		assert.deepEqual(childContext, withoutIndexMessages(parentContext));
+	});
 
 	it("gives a fork child its own index as a message that holds without an index section in its prompt", async () => {
 		const home = agentRoot();
