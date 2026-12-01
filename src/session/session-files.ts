@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentDefaults } from "../agents/definitions.ts";
 import { AGENT_INDEX_SECTION_NAME } from "../agents/index-section.ts";
+import { AGENT_INDEX_UPDATE_MESSAGE_TYPE } from "../agents/index-session-state.ts";
 import type { HerdrPlacementPolicy } from "../mux/herdr-surfaces.ts";
 import type { RexPlacementPolicy } from "../mux/rex.ts";
 import type { ZellijPlacementPolicy } from "../mux/zellij-placement.ts";
@@ -203,8 +204,14 @@ export function seedSubagentSessionFile(
 			const customType = (entry as { customType?: unknown }).customType;
 			// An ancestor's launch metadata names the ancestor's grant; the fork
 			// child's own metadata is appended after seeding and must be the
-			// only entry resume reads.
-			if (customType === "subagent_roster" || customType === SUBAGENT_LAUNCH_METADATA_CUSTOM_TYPE) continue;
+			// only entry resume reads. An index update names what the parent may
+			// launch, like the parent's index section (D19).
+			if (
+				customType === "subagent_roster" ||
+				customType === SUBAGENT_LAUNCH_METADATA_CUSTOM_TYPE ||
+				customType === AGENT_INDEX_UPDATE_MESSAGE_TYPE
+			)
+				continue;
 			const e = withoutParentIndex(entry as unknown as Record<string, unknown>) as Record<string, unknown> & {
 				id?: unknown;
 				parentId?: unknown;

@@ -12,6 +12,7 @@ import {
 	renderAgentIndexSection,
 	selectIndexTargets,
 } from "./agents/index-section.ts";
+import { planIndexPrompt, readIndexBranchState } from "./agents/index-session-state.ts";
 import type { AgentDefaults } from "./agents/definitions.ts";
 import {
 	formatMalformedAgentNotice,
@@ -252,28 +253,37 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		});
 	});
 
-	// The index is written at every prompt start from the current files, so a
-	// changed agent file shows in the next request. Pi keeps the section with
-	// the session and patches it only when its text changed (D19).
+	// The index is rendered at every prompt start from the current files and
+	// launch policy, but the section goes into the system prompt only once, with
+	// the branch's first request: a prompt that changes mid-session makes
+	// Anthropic drop every earlier thinking block (prefix_binding_mismatch).
+	// A later change (agent files, launch policy, tool surface) reaches the
+	// model as one update message at the prompt start that sees it.
 	// The section of the current prompt, for the fallback when another
 	// extension's whole prompt replaces the sections.
 	let indexSection: string | undefined;
 	installRootOnlyMarkerCheck(pi);
 	pi.on("before_agent_start", (event, ctx) => {
-		managementToolExposure.finalize(ctx.sessionManager.getBranch());
-		indexSection = undefined;
-		if (!mayLaunch()) return undefined;
+		const branch = ctx.sessionManager.getBranch();
+		managementToolExposure.finalize(branch);
 		const spawnEnv = parseSpawnEnv(process.env);
 		// No multiplexer probe here: a prompt start without a launch stays as cheap
 		// as in v2.9.2. The pane flags use the detection of an earlier launch (D06).
-		indexSection = renderAgentIndexSection(
-			selectIndexTargets(getAgentListEntries(ctx.cwd), spawnEnv),
-			{ paneAvailable: ctx.hasUI && lastMuxDetection(), forcesWait: shouldForceSynchronousLaunch(ctx.hasUI) },
-			// Pi's live tool surface after the exposure step: excluded, inactive and hidden tools are not named.
-			{ callable: new Set(INDEX_MORE_TOOLS.filter((name) => isToolCallable(pi, name))) },
-		);
-		if (!indexSection) return undefined;
-		return applyAgentIndexSection(event, indexSection, spawnEnv.callerAgent !== null);
+		const current = mayLaunch()
+			? renderAgentIndexSection(
+					selectIndexTargets(getAgentListEntries(ctx.cwd), spawnEnv),
+					{ paneAvailable: ctx.hasUI && lastMuxDetection(), forcesWait: shouldForceSynchronousLaunch(ctx.hasUI) },
+					// Pi's live tool surface after the exposure step: excluded, inactive and hidden tools are not named.
+					{ callable: new Set(INDEX_MORE_TOOLS.filter((name) => isToolCallable(pi, name))) },
+				)
+			: undefined;
+		const plan = planIndexPrompt(readIndexBranchState(branch), current);
+		indexSection = plan.section;
+		const prompt = indexSection
+			? applyAgentIndexSection(event, indexSection, spawnEnv.callerAgent !== null)
+			: undefined;
+		if (!plan.update) return prompt;
+		return { ...prompt, message: plan.update };
 	});
 
 	pi.on("context", (event, ctx) => {

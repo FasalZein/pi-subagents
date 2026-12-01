@@ -1,6 +1,8 @@
 import { cpSync, rmSync } from "node:fs";
 import {
 	buildSystemPrompt,
+	buildSystemPromptSections,
+	diffSystemPromptSections,
 	normalizeBuildSystemPromptOptions,
 } from "../../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js";
 import { AGENT_INDEX_MAX_CHARS, AGENT_INDEX_SECTION_NAME } from "../../src/agents/index-section.ts";
@@ -142,8 +144,32 @@ async function promptStart(handlers: Handler[], ctx: { cwd: string }) {
 		// The section as the request carries it, whatever its name.
 		rendered: /<(\w+)>\nHelpers: launch with subagent[\s\S]*?\n<\/\1>/.exec(buildSystemPrompt(options))?.[0],
 		forced: options.forceSystemPrompt,
+		// The sections Pi diffs against the transcript (a forced prompt does not change them).
+		sections: buildSystemPromptSections({ ...options, forceSystemPrompt: undefined }),
 		messages,
 	};
+}
+
+type BranchEntry = Record<string, unknown>;
+
+/**
+ * Record one prompt start in a branch the way Pi 1.7 writes the session: a
+ * system message with the sections that differ from the replayed ones (the
+ * whole set on the first request), then each returned message as a
+ * custom_message entry. Returns the system patch, or undefined when Pi
+ * writes none.
+ */
+function recordPromptStart(branch: BranchEntry[], run: Awaited<ReturnType<typeof promptStart>>) {
+	let previous: Record<string, string | null> | undefined;
+	for (const entry of branch) {
+		const message = entry.message as { role?: string; sections?: Record<string, string | null> } | undefined;
+		if (entry.type === "message" && message?.role === "system" && message.sections)
+			previous = { ...previous, ...message.sections };
+	}
+	const patch = previous ? diffSystemPromptSections(previous, run.sections) : run.sections;
+	if (patch) branch.push({ type: "message", message: { role: "system", content: "", sections: patch, timestamp: 1 } });
+	for (const message of run.messages) branch.push({ type: "custom_message", ...(message as object) });
+	return patch;
 }
 
 /** The messages of one provider request after every context handler, with the prompt Pi sends. */
@@ -194,6 +220,83 @@ describe("agent index at prompt start", () => {
 			/\n- reviewer: Review changes for regressions\n {2}models: any model ref\n- scout: Map the code before a change\n {2}models: any model ref$/,
 		);
 		for (const section of sections) assert.equal(section, sections[0]);
+	});
+
+	// Anthropic binds each thinking signature to the exact prompt it was made on: a system
+	// prompt that changes mid-session drops every earlier thinking block
+	// (prefix_binding_mismatch). A later index change reaches the model as a message.
+	it("keeps the system prompt byte-stable when the launch policy changes and tells the model in a message", async () => {
+		process.env.PI_SUBAGENT_MUX = "tmux";
+		const tmux = process.env.TMUX;
+		delete process.env.TMUX;
+		try {
+			const { agentsDir, handlers, ctx } = setup();
+			writeAgent(agentsDir, "design", "description: Design the change\nmode: interactive\nauto-exit: false");
+			const branch: BranchEntry[] = [];
+			const uiCtx = {
+				...ctx,
+				hasUI: true,
+				mode: "tui",
+				sessionManager: { ...ctx.sessionManager, getBranch: () => branch },
+			};
+			const start = handlers.get("before_agent_start") ?? [];
+			const first = await promptStart(start, uiCtx);
+			assert.deepEqual(first.messages, []);
+			assert.ok(recordPromptStart(branch, first), "the first request declares the prompt");
+			assert.match(first.section ?? "", /\[pane\] and \[manual\] need a multiplexer/);
+			// A launch detects no multiplexer: the policy behind the index flags changes.
+			shouldUseBackgroundLaunch({ agent: "design" } as never, { mode: "interactive" } as never, true);
+			const second = await promptStart(start, uiCtx);
+			assert.equal(second.prompt, first.prompt, "the system prompt stays byte-identical");
+			assert.equal(recordPromptStart(branch, second), undefined, "Pi writes no system update");
+			assert.equal(second.messages.length, 1, "the change reaches the model as one message");
+			const [update] = second.messages as Array<{ customType: string; content: string; display: boolean }>;
+			assert.match(update.content, /\n- design: Design the change\n/);
+			assert.doesNotMatch(update.content, /\[pane\]|\[manual\]/);
+			// The message is in the transcript now: the next prompt start repeats nothing.
+			const third = await promptStart(start, uiCtx);
+			assert.equal(third.prompt, first.prompt);
+			assert.equal(recordPromptStart(branch, third), undefined);
+			assert.deepEqual(third.messages, []);
+			// A fresh extension instance (reload, resume) reads the same state from the branch.
+			resetSubagentStateForTest();
+			const reloaded = setup();
+			writeAgent(reloaded.agentsDir, "design", "description: Design the change\nmode: interactive\nauto-exit: false");
+			const reloadCtx = { ...uiCtx, cwd: reloaded.dir };
+			shouldUseBackgroundLaunch({ agent: "design" } as never, { mode: "interactive" } as never, true);
+			const afterReload = await promptStart(reloaded.handlers.get("before_agent_start") ?? [], reloadCtx);
+			assert.equal(afterReload.section, first.section, "the index section stays as first sent");
+			assert.deepEqual(afterReload.messages, []);
+		} finally {
+			if (tmux !== undefined) process.env.TMUX = tmux;
+		}
+	});
+
+	it("sends a changed agent file as a message once the prompt is sent, and keeps the prompt", async () => {
+		const { agentsDir, handlers, ctx } = setup();
+		const branch: BranchEntry[] = [];
+		const sessionCtx = { ...ctx, sessionManager: { ...ctx.sessionManager, getBranch: () => branch } };
+		const start = handlers.get("before_agent_start") ?? [];
+		const first = await promptStart(start, sessionCtx);
+		recordPromptStart(branch, first);
+		writeAgent(agentsDir, "researcher", "description: Investigate open questions\nmode: background");
+		const second = await promptStart(start, sessionCtx);
+		assert.equal(second.prompt, first.prompt);
+		assert.equal(recordPromptStart(branch, second), undefined);
+		const [update] = second.messages as Array<{ content: string }>;
+		assert.match(update?.content ?? "", /\n- researcher: Investigate open questions\n/);
+		// No agent may be launched any more: the prompt still stays, and the model is told.
+		for (const name of ["reviewer", "scout", "researcher"]) rmSync(join(agentsDir, `${name}.md`));
+		const third = await promptStart(start, sessionCtx);
+		assert.equal(third.prompt, first.prompt);
+		assert.equal(recordPromptStart(branch, third), undefined);
+		assert.equal(third.messages.length, 1);
+		// After a compaction the compaction's prompt state is the baseline again.
+		const compacted = { ...first.sections };
+		branch.push({ type: "compaction", systemMessage: { role: "system", content: "", sections: compacted } });
+		const fourth = await promptStart(start, sessionCtx);
+		assert.equal(fourth.prompt, first.prompt);
+		assert.equal(fourth.messages.length, 1, "the compaction dropped the earlier update");
 	});
 
 	it("writes the new line on the next prompt start after an agent file changes", async () => {

@@ -473,7 +473,7 @@ Before anything is paid for, Pi sends one small request to the backend you chose
 
 ## Agent index
 
-At the start of each prompt, Pi writes one named system-prompt section, `index`, into the parent prompt. Pi stores the section with the session, patches it only when it changes, and keeps it through compaction, resume, and reload. The section has at most 4,400 characters: three fixed lines, then one entry per agent that the session may launch. An entry is the agent line and the model lines of the v2.9.2 roster.
+With the first request of a session, Pi writes one named system-prompt section, `index`, into the parent prompt. Pi stores the section with the session and keeps it through compaction, resume, and reload. The section then stays byte for byte as it was first sent: Anthropic binds each thinking block to the exact system prompt it was made on, so a prompt that changes mid-session drops every earlier thinking block (`prefix_binding_mismatch`) and rebuilds the prompt cache. The index is still rendered at each prompt start from the current agent files, launch policy and tool surface; when that render differs from what the model has seen, the change goes into the session as one hidden `subagent-index-update` message that holds the new index (or says that no helper can be launched). After a compaction, the compacted prompt state is the baseline again. A fork child gets neither the parent's section nor its update messages. The section has at most 4,400 characters: three fixed lines, then one entry per agent that the session may launch. An entry is the agent line and the model lines of the v2.9.2 roster.
 
 ```text
 Helpers: launch with subagent (a children list). A result arrives as a message. A helper sees only its task text unless marked [fork].

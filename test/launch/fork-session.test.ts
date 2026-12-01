@@ -30,6 +30,7 @@ import {
 	writeFileSync,
 } from "../support/index.ts";
 import { AGENT_INDEX_SECTION_NAME } from "../../src/agents/index-section.ts";
+import { AGENT_INDEX_UPDATE_MESSAGE_TYPE } from "../../src/agents/index-session-state.ts";
 import {
 	type PersistedSubagentLaunchMetadata,
 	readSubagentLaunchMetadataEntries,
@@ -255,7 +256,7 @@ describe("fork session launch behavior", () => {
 		);
 	});
 
-	it("drops the parent's agent index from inherited system messages and compaction state", () => {
+	it("drops the parent's agent index from inherited system messages, compaction state and index update messages", () => {
 		const dir = createTestDir();
 		const parent = join(dir, "parent.jsonl");
 		const child = join(dir, "child.jsonl");
@@ -294,13 +295,31 @@ describe("fork session launch behavior", () => {
 				timestamp: "2026-08-07T20:00:04.000Z",
 				message: { role: "assistant", content: [{ type: "text", text: "done" }] },
 			},
+			{
+				type: "custom_message",
+				id: "idx-001",
+				parentId: "asst-001",
+				timestamp: "2026-08-07T20:00:05.000Z",
+				customType: AGENT_INDEX_UPDATE_MESSAGE_TYPE,
+				content: "The agent index changed. Parent index update",
+				display: false,
+				details: { section: "Parent index update" },
+			},
+			{
+				type: "message",
+				id: "asst-002",
+				parentId: "idx-001",
+				timestamp: "2026-08-07T20:00:06.000Z",
+				message: { role: "assistant", content: [{ type: "text", text: "again" }] },
+			},
 		];
 		writeFileSync(parent, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 
-		seedSubagentSessionFileForTest("fork", parent, child, dir, { activeLeafId: "asst-001" });
+		seedSubagentSessionFileForTest("fork", parent, child, dir, { activeLeafId: "asst-002" });
 
 		const seeded = getEntries(child) as any[];
 		assert.equal(JSON.stringify(seeded).includes("Parent index"), false);
+		assert.equal(seeded.find((entry) => entry.id === "asst-002")?.parentId, "asst-001");
 		assert.deepEqual(seeded.find((entry) => entry.id === "sys-001")?.message.sections, { preamble: "Base" });
 		assert.deepEqual(seeded.find((entry) => entry.id === "cmp-001")?.systemMessage.sections, { preamble: "Base" });
 	});
