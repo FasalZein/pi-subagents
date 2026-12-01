@@ -149,8 +149,9 @@ function forChild<T extends SystemSections>(message: T): T {
 
 /**
  * A fork child gets the parent's conversation, not the parent's agent index:
- * the index lists what the parent may launch, and the child writes its own
- * (D19). Nor does it get the parent's root-only AGENTS.md blocks. Both live in
+ * the index lists what the parent may launch. The child's prompt then has no
+ * index section, and its own index arrives as an update message at its first
+ * prompt start (index-session-state.ts, D19). Nor does it get the parent's root-only AGENTS.md blocks. Both live in
  * system messages and in the compaction state.
  */
 function withoutParentIndex(entry: Record<string, unknown>): Record<string, unknown> {

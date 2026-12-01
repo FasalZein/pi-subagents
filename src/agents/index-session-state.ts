@@ -54,11 +54,20 @@ function isUpdateDetails(value: unknown): value is IndexUpdateDetails {
  * Replay the branch in order: the system messages Pi writes (the first
  * declares the prompt, later ones patch sections by name, null removes one),
  * a compaction's full prompt state, and this extension's update messages.
+ *
+ * A compaction replaces the prompt with its stored state, but Pi keeps the
+ * non-system entries from its firstKeptEntryId on in the context
+ * (session-manager.js buildContextEntries). An update message in that kept
+ * range still follows the compacted prompt, so the latest kept update is what
+ * the model knows; only without one does the stored section count.
  */
 export function readIndexBranchState(entries: readonly unknown[]): IndexBranchState {
 	let state: IndexBranchState = { kind: "unsent" };
-	for (const raw of entries) {
+	const positions = new Map<unknown, number>();
+	const sentUpdates: Array<{ position: number; section: string | undefined }> = [];
+	for (const [position, raw] of entries.entries()) {
 		const entry = raw as Record<string, unknown>;
+		if (typeof entry.id === "string") positions.set(entry.id, position);
 		const message = entry.message as { role?: unknown; sections?: Record<string, unknown> } | undefined;
 		if (entry.type === "message" && message?.role === "system") {
 			const sections = message.sections ?? {};
@@ -70,9 +79,11 @@ export function readIndexBranchState(entries: readonly unknown[]): IndexBranchSt
 		}
 		const systemMessage = entry.systemMessage as { sections?: Record<string, unknown> } | undefined;
 		if (entry.type === "compaction" && systemMessage) {
-			// The compaction holds the whole prompt state; earlier update messages are summarized away.
 			const promptSection = sectionOf(systemMessage.sections ?? {});
-			state = { kind: "sent", promptSection, known: promptSection };
+			// Pi keeps nothing before the compaction when its first kept entry is not on the branch.
+			const keptFrom = positions.get(entry.firstKeptEntryId) ?? position;
+			const kept = sentUpdates.filter((update) => update.position >= keptFrom).at(-1);
+			state = { kind: "sent", promptSection, known: kept ? kept.section : promptSection };
 			continue;
 		}
 		if (
@@ -80,8 +91,11 @@ export function readIndexBranchState(entries: readonly unknown[]): IndexBranchSt
 			entry.type === "custom_message" &&
 			entry.customType === AGENT_INDEX_UPDATE_MESSAGE_TYPE &&
 			isUpdateDetails(entry.details)
-		)
-			state = { ...state, known: entry.details.section ?? undefined };
+		) {
+			const section = entry.details.section ?? undefined;
+			sentUpdates.push({ position, section });
+			state = { ...state, known: section };
+		}
 	}
 	return state;
 }
@@ -93,12 +107,16 @@ interface IndexUpdateMessage {
 	details: IndexUpdateDetails;
 }
 
-/** The message that tells the model the index it should use from now on. */
+/**
+ * The message that tells the model the index it should use from now on. The
+ * wording names no index section: a fork child's prompt has none, and its
+ * first index arrives as this message (session-files.ts withoutParentIndex).
+ */
 function renderIndexUpdateMessage(section: string | undefined): IndexUpdateMessage {
 	const content =
 		section === undefined
-			? `The agent index changed: this session may launch no helper now. Ignore the <${AGENT_INDEX_SECTION_NAME}> section of the system prompt.`
-			: `The agent index changed. Use this index instead of the <${AGENT_INDEX_SECTION_NAME}> section of the system prompt:\n${renderAgentIndexRequestText(section)}`;
+			? "From here on this session may launch no helper. This replaces any earlier agent index."
+			: `Agent index from here on. It replaces any earlier agent index:\n${renderAgentIndexRequestText(section)}`;
 	return {
 		customType: AGENT_INDEX_UPDATE_MESSAGE_TYPE,
 		content,
