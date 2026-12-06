@@ -334,14 +334,21 @@ export function registerSubagentMessageRenderers(pi: ExtensionAPI, formatElapsed
 		pi.registerMessageRenderer(customType, (message, options, theme) => {
 			const entries = runEnds(customType, message.content, message.details);
 			if (entries.length === 0) return undefined;
+			// Pi renders every frame, a keystroke included: lay out once per width (pi docs tui.md).
+			let cached: { width: number; lines: string[] } | undefined;
 			return {
-				invalidate() {},
+				invalidate() {
+					cached = undefined;
+				},
 				render(width: number): string[] {
-					return entries.flatMap((entry) =>
+					if (cached?.width === width) return cached.lines;
+					const lines = entries.flatMap((entry) =>
 						entry.customType === "subagent_ping"
 							? renderPingBox(entry, width, options, theme, formatElapsed)
 							: renderResultBox(entry, width, options, theme, formatElapsed),
 					);
+					cached = { width, lines };
+					return lines;
 				},
 			};
 		});

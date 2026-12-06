@@ -95,6 +95,34 @@ describe("subagent message renderers", () => {
 		assert.match(headers[2]!, /^✗ gamma/);
 	});
 
+	// Pi calls render() on every frame and reuses an unchanged array (pi docs tui.md); a fresh
+	// layout per call cost each keystroke a re-wrap of every subagent result in a long session.
+	it("returns the cached lines at an unchanged width and lays out again after a width change or invalidate", () => {
+		const renderers = new Map<string, (...args: any[]) => any>();
+		registerSubagentMessageRenderers(
+			{
+				registerMessageRenderer: (name: string, renderer: (...args: any[]) => any) => renderers.set(name, renderer),
+			} as any,
+			(seconds) => `${seconds}s`,
+		);
+		const messages = {
+			subagent_result: { content: "done", details: { name: "child", status: "completed", exitCode: 0, elapsed: 1 } },
+			subagent_ping: { content: "help", details: { name: "child", message: "help", elapsed: 1 } },
+		};
+		for (const [type, message] of Object.entries(messages)) {
+			const component = renderers.get(type)!(message, { expanded: true, outputPad: 1 }, theme);
+			const first: string[] = component.render(60);
+			assert.equal(component.render(60), first, `${type}: same width must return the cached array`);
+			const narrow: string[] = component.render(40);
+			assert.notEqual(narrow, first, `${type}: a new width must lay out again`);
+			assert.equal(component.render(40), narrow, `${type}: the new width is cached in turn`);
+			component.invalidate();
+			const rebuilt: string[] = component.render(40);
+			assert.notEqual(rebuilt, narrow, `${type}: invalidate must drop the cache`);
+			assert.deepEqual(rebuilt, narrow, `${type}: a rebuild yields the same lines`);
+		}
+	});
+
 	it("renders expandable task previews with the native tool expand hint", () => {
 		const preview = formatTaskPreview(
 			Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n"),
