@@ -87,6 +87,7 @@ import "./agents/timeout-fields.test.ts";
 import "./agents/verified-field.test.ts";
 import "./agents/verified-field-split.test.ts";
 import "./agents/enabled-toggle.test.ts";
+import "./agents/catalog-cache.test.ts";
 import "./spawn/policy.test.ts";
 import "./runtime/launch-results.test.ts";
 import "./runtime/launch-waits-queue.test.ts";

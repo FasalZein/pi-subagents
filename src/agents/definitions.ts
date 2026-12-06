@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { type ParsedSpawnEnv, parseSpawnEnv, resolveSpawnPolicy, type SpawnPolicyResult } from "../spawn/policy.ts";
 import { normalizeVerifierModelRef } from "../vf/model-ref.ts";
+import { parseAgentFileCached } from "./agent-file-cache.ts";
 
 export interface AgentDefaults {
 	enabled?: boolean;
@@ -119,7 +120,18 @@ function parseAgentDefinition(
 	cwdBase: string,
 	includeDisabled = false,
 ): ParsedAgentFile | null {
-	const content = readFileSync(path, "utf8");
+	return parseAgentFileCached(path, JSON.stringify([source, cwdBase, includeDisabled]), (content) =>
+		parseAgentFileContent(content, path, source, cwdBase, includeDisabled),
+	);
+}
+
+function parseAgentFileContent(
+	content: string,
+	path: string,
+	source: "project" | "global",
+	cwdBase: string,
+	includeDisabled: boolean,
+): ParsedAgentFile | null {
 	try {
 		const definition = parseAgentDefinitionContent(content, path, source, cwdBase, includeDisabled);
 		return definition ? { kind: "agent", definition } : null;
