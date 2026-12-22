@@ -13,19 +13,32 @@ export function creditHolds(running: RunningSubagent, reported: readonly HoldSpa
 	holds.open = false;
 
 	for (const { from, to } of reported) {
-		const end = Math.min(to ?? now, now);
-
-		if (from < running.startTime || end < from) continue;
-		const seen = holds.spans.find((span) => span.from === from);
-
-		if (seen) seen.to = Math.max(seen.to, end);
-		else holds.spans.push({ from, to: end });
+		if (from < running.startTime) continue;
 
 		if (to === undefined) holds.open = true;
+		else if (to < from) continue;
+		const end = to !== undefined && from > now ? to : Math.min(to ?? now, now);
+		const seen = holds.spans.find((span) => span.reportedFrom === from);
+
+		if (!seen) {
+			holds.spans.push({ reportedFrom: from, from: Math.min(from, end), to: end });
+			continue;
+		}
+
+		// WARNING: the clock was set back to before this hold began; keep its length, or the held child is stopped early.
+		if (end < seen.from) seen.from = end - (seen.to - seen.from);
+		seen.to = end;
 	}
 
 	// WARNING: a look dates a sleep as late as possible; look when a hold starts or ends, or a sleep inside it is dated after it and counts twice.
 	if (holds.open !== wasOpen || holds.spans.length !== known) recordSleep(running, now);
+}
+
+// WARNING: after a failed read an open hold goes on; without this one bad read stops a held child whose limit is nearly spent.
+export function extendOpenHold(running: RunningSubagent, now: number) {
+	const last = running.holds?.open ? running.holds.spans.at(-1) : undefined;
+
+	if (last) last.to = Math.max(last.to, now);
 }
 
 export function skipUncountedTime(running: RunningSubagent, at: number) {

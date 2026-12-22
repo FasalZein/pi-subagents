@@ -9,8 +9,8 @@ import { MIN_SLEEP_MS, recordSleep } from "../awake-time.ts";
 import { observeHolds } from "../child-progress-observer.ts";
 import { createInteractiveDeadlineClock } from "../interactive-deadline-clock.ts";
 import { checkSubagentTimeout, getSubagentNextDeadlineAt } from "../timeout-budget.ts";
-import { skipUncountedTime } from "../uncounted-time.ts";
-import { assert, createTestDir, describe, it } from "../../../test/support/index.ts";
+import { creditHolds, skipUncountedTime } from "../uncounted-time.ts";
+import { assert, createTestDir, describe, it, mkdirSync, rmSync, writeFileSync } from "../../../test/support/index.ts";
 
 type BusEvent = Parameters<ExtensionAPI["events"]["emit"]>[1];
 
@@ -41,15 +41,7 @@ function eventBus() {
 	};
 }
 
-function run(t: TestContext, steps: readonly Step[], lookDelayMs = 0) {
-	t.mock.timers.setTime(START);
-	const sessionFile = `${createTestDir()}/child.jsonl`;
-	const events = eventBus();
-	installHoldRecord({ events }, { PI_SUBAGENT_SESSION: sessionFile, PI_SUBAGENT_TIMEOUT: String(LIMIT_SECONDS) });
-	let asleepMs = 0;
-	let activeMs = 0;
-	let held = false;
-
+function unwatchedChild() {
 	const running: RunningSubagent = {
 		id: "c",
 		name: "c",
@@ -59,8 +51,28 @@ function run(t: TestContext, steps: readonly Step[], lookDelayMs = 0) {
 		deliveryState: "detached",
 		parentClosePolicy: "terminate",
 		startTime: START,
-		sessionFile,
+		sessionFile: `${createTestDir()}/child.jsonl`,
 		timeoutBudget: { timeoutSeconds: LIMIT_SECONDS },
+	};
+
+	return running;
+}
+
+function run(t: TestContext, steps: readonly Step[], lookDelayMs = 0) {
+	t.mock.timers.setTime(START);
+	const sessionFile = `${createTestDir()}/child.jsonl`;
+	const events = eventBus();
+	installHoldRecord(
+		{ events, on: () => () => {} },
+		{ PI_SUBAGENT_SESSION: sessionFile, PI_SUBAGENT_TIMEOUT: String(LIMIT_SECONDS) },
+	);
+	let asleepMs = 0;
+	let activeMs = 0;
+	let held = false;
+
+	const running: RunningSubagent = {
+		...unwatchedChild(),
+		sessionFile,
 		sleepRecord: {
 			readAwake: () => Date.now() - asleepMs,
 			readSteady: () => Date.now(),
@@ -135,12 +147,14 @@ void describe("time an agent is held", () => {
 		assert.equal(getSubagentNextDeadlineAt(running), Date.now() + 1000);
 	});
 
-	void it("a pane child keeps its limit through a pause and is stopped once the rest is used", (t) => {
+	void it("a pane child that slept shortly before a pause keeps its whole limit", (t) => {
 		t.mock.timers.enable({ apis: ["Date"] });
-		const { running } = run(t, [{ kind: "work", ms: LIMIT_MS - 10_000 }]);
+		const { running } = run(t, []);
 		t.mock.timers.reset();
-		t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: START + LIMIT_MS - 10_000 });
-		running.mode = "interactive";
+		t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: START });
+		let asleepMs = 0;
+
+		if (running.sleepRecord) running.sleepRecord.readAwake = () => Date.now() - asleepMs;
 		const events: string[] = [];
 
 		const clock = createInteractiveDeadlineClock(
@@ -153,22 +167,86 @@ void describe("time an agent is held", () => {
 			for (let passed = 0; passed < ms; passed += 100) t.mock.timers.tick(100);
 		};
 
+		pass(5000);
+		asleepMs = LIMIT_MS / 2;
+		t.mock.timers.setTime(Date.now() + asleepMs);
+		pass(5000);
 		const pausedAt = Date.now();
 		writeHoldSidecar(running.sessionFile, [{ from: pausedAt }]);
 		pass(LIMIT_MS * 3);
 		assert.deepEqual(events, [], "paused for three limits");
 		writeHoldSidecar(running.sessionFile, [{ from: pausedAt, to: Date.now() }]);
-		pass(9000);
+		pass(LIMIT_MS - 13_000);
 		assert.deepEqual(events, []);
-		pass(3000);
+		pass(6000);
 		assert.deepEqual(events, ["stop"]);
 		clock.dispose();
+	});
+
+	void it("a clock set back during a hold neither lengthens nor loses the time held", () => {
+		const HOUR = 3_600_000;
+
+		for (const jumpBeforeHold of [true, false]) {
+			const running = unwatchedChild();
+			const from = START + 1000 + (jumpBeforeHold ? HOUR : 0);
+			creditHolds(running, [{ from }], from);
+			creditHolds(running, [{ from }], START + HOUR + 11_000);
+			creditHolds(running, [{ from }], START + 11_000);
+			creditHolds(running, [{ from }], START + 21_000);
+
+			assert.equal(skipUncountedTime(running, START) - START, 20_000, `jump before the hold: ${jumpBeforeHold}`);
+		}
+	});
+
+	void it("a read that fails while held does not end the hold", () => {
+		const running = unwatchedChild();
+		writeHoldSidecar(running.sessionFile, [{ from: START + 1000 }]);
+		observeHolds(running, START + 2000);
+		clearHoldSidecar(running.sessionFile);
+		mkdirSync(`${running.sessionFile}.hold`);
+		observeHolds(running, START + LIMIT_MS * 2);
+		assert.equal(checkSubagentTimeout(running, START + LIMIT_MS * 2), null);
+	});
+
+	void it("a release whose write fails is written a second later", (t) => {
+		t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: START });
+		const { sessionFile } = unwatchedChild();
+		const events = eventBus();
+		installHoldRecord({ events, on: () => () => {} }, { PI_SUBAGENT_SESSION: sessionFile, PI_SUBAGENT_TIMEOUT: "60" });
+		events.emit(HOLD_CHANNEL, { by: "a", held: true });
+		const blocked = `${sessionFile}.hold.${process.pid}.tmp`;
+		mkdirSync(blocked);
+		events.emit(HOLD_CHANNEL, { by: "a", held: false });
+		assert.deepEqual(readHoldSidecar(sessionFile), [{ from: START }]);
+		rmSync(blocked, { recursive: true });
+		t.mock.timers.tick(1000);
+		assert.deepEqual(readHoldSidecar(sessionFile), [{ from: START, to: START }]);
+	});
+
+	void it("stays held until every extension that holds it lets go, and starts on a damaged record", () => {
+		const { sessionFile } = unwatchedChild();
+		writeFileSync(`${sessionFile}.hold`, "");
+		const events = eventBus();
+		installHoldRecord(
+			{ events, on: () => () => {} },
+			{ PI_SUBAGENT_SESSION: sessionFile, PI_SUBAGENT_IDLE_TIMEOUT: "60" },
+		);
+		events.emit(HOLD_CHANNEL, { by: "a", held: true });
+		events.emit(HOLD_CHANNEL, { by: "b", held: true });
+		events.emit(HOLD_CHANNEL, { by: "a", held: false });
+		assert.equal(readHoldSidecar(sessionFile)[0]?.to, undefined);
+		events.emit(HOLD_CHANNEL, { by: "b", held: false });
+		assert.equal(readHoldSidecar(sessionFile).length, 1);
+		assert.notEqual(readHoldSidecar(sessionFile)[0]?.to, undefined);
 	});
 
 	void it("ignores the holds of an earlier run of the same session, also one a killed child left open", () => {
 		const sessionFile = `${createTestDir()}/child.jsonl`;
 		writeHoldSidecar(sessionFile, [{ from: 1000, to: 2000 }, { from: 3000 }]);
-		installHoldRecord({ events: eventBus() }, { PI_SUBAGENT_SESSION: sessionFile, PI_SUBAGENT_TIMEOUT: "60" });
+		installHoldRecord(
+			{ events: eventBus(), on: () => () => {} },
+			{ PI_SUBAGENT_SESSION: sessionFile, PI_SUBAGENT_TIMEOUT: "60" },
+		);
 		assert.deepEqual(readHoldSidecar(sessionFile), []);
 		clearHoldSidecar(sessionFile);
 	});

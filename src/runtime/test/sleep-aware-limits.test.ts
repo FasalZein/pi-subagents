@@ -1,5 +1,7 @@
 import { ChildProcess } from "node:child_process";
 import type { TestContext } from "node:test";
+import { existsSync } from "node:fs";
+import { writeHoldSidecar } from "../../session/hold-sidecar.ts";
 import { watchBackgroundSubagentWithRuntime } from "../background-watch.ts";
 import { createInteractiveDeadlineClock } from "../interactive-deadline-clock.ts";
 import { startTimeoutWrapUpWithinDeadline } from "../timeout-restart.ts";
@@ -76,6 +78,23 @@ void describe("a run whose machine sleeps", () => {
 		assert.deepEqual(signals, ["SIGTERM"]);
 		const result = await watching;
 		assert.equal(result.timedOut, "timeout");
+	});
+
+	void it("keeps its whole limit through a pause, and its hold record goes with the run", async (t) => {
+		const { machine, running, signals, watch } = watchedRun(t, { timeoutWarnThreshold: undefined });
+		const watching = watch();
+		machine.awake(3 * MINUTE);
+		const from = Date.now();
+		writeHoldSidecar(running.sessionFile, [{ from }]);
+		machine.awake(30 * MINUTE);
+		writeHoldSidecar(running.sessionFile, [{ from, to: Date.now() }]);
+		machine.awake(6.9 * MINUTE);
+		assert.deepEqual(signals, [], "9.9 of 10 minutes not paused");
+
+		machine.awake(0.2 * MINUTE);
+		assert.deepEqual(signals, ["SIGTERM"]);
+		await watching;
+		assert.equal(existsSync(`${running.sessionFile}.hold`), false);
 	});
 
 	void it("gets its warning at the threshold of its time awake when it sleeps right before it", async (t) => {

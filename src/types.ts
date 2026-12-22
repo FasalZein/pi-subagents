@@ -153,7 +153,7 @@ export interface RunningSubagent {
 	timeoutWrapUpMode?: boolean;
 	timeoutWrapUpDeadlineAt?: number;
 	sleepRecord?: SleepRecord;
-	holds?: { spans: { from: number; to: number }[]; open: boolean };
+	holds?: { spans: { reportedFrom: number; from: number; to: number }[]; open: boolean };
 	lastProgressAt?: number;
 	progressStamp?: string;
 	timeoutExpiry?: { kind: SubagentTimeoutKind; seconds: number };

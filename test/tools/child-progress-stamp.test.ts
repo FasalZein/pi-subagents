@@ -1,5 +1,7 @@
 import type { MessageEndEvent, ToolExecutionEndEvent } from "@earendil-works/pi-coding-agent";
+import { readHoldSidecar } from "../../src/session/hold-sidecar.ts";
 import { readSubagentProgressSidecar } from "../../src/session/progress-sidecar.ts";
+import { HOLD_CHANNEL } from "../../src/tools/hold-record.ts";
 import { PI_SUBAGENT_IDLE_TIMEOUT, PI_SUBAGENT_TIMEOUT_STARTED_AT } from "../../src/tools/timeout-reminders.ts";
 import { afterEach, assert, createTestDir, describe, it, join, mkdirSync, writeFileSync } from "../support/index.ts";
 import { extensionContext } from "../support/extension-context.ts";
@@ -82,6 +84,15 @@ void describe("child progress stamp for the parent's idle clock", () => {
 		const stamp = readSubagentProgressSidecar(sessionFile);
 		assert.ok(stamp, "a nested completion is recorded");
 		assert.ok(stamp.startsWith(`${process.pid}:`), "the stamp names this process, so a restart never repeats it");
+	});
+
+	void it("records a hold an extension reports", () => {
+		const { recorder, sessionFile } = loadChild("30");
+
+		recorder.events.emit(HOLD_CHANNEL, { by: "pause", held: true });
+		assert.equal(readHoldSidecar(sessionFile).length, 1);
+		recorder.events.emit(HOLD_CHANNEL, { by: "pause", held: false });
+		assert.notEqual(readHoldSidecar(sessionFile)[0]?.to, undefined);
 	});
 
 	void it("records a completed top-level tool call", () => {

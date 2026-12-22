@@ -10,7 +10,7 @@ import { readSubagentProgressSidecar } from "../session/progress-sidecar.ts";
 import { readEntriesAfter } from "../session/session.ts";
 import type { RunningSubagent } from "../types.ts";
 import { childProgressAt, creditDeclaredWait, observeProgressStamp, recordProgressAt } from "./timeout-budget.ts";
-import { creditHolds } from "./uncounted-time.ts";
+import { creditHolds, extendOpenHold } from "./uncounted-time.ts";
 
 // WARNING: sharing the widget's cursor with the idle clock can let a redraw consume progress and time out a busy child.
 const examined = new WeakMap<RunningSubagent, { entryCount: number; version: string }>();
@@ -56,7 +56,9 @@ export function observeProgressSidecar(running: RunningSubagent, now: number) {
 export function observeHolds(running: RunningSubagent, now: number) {
 	try {
 		creditHolds(running, readHoldSidecar(running.sessionFile), now);
-	} catch {}
+	} catch {
+		extendOpenHold(running, now);
+	}
 }
 
 export function observeAnswerWait(running: RunningSubagent, now: number) {
