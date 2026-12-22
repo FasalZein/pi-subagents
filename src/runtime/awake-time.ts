@@ -60,6 +60,13 @@ export function recordSleep(running: RunningSubagent, now: number) {
 	return true;
 }
 
+// WARNING: a wall clock that jumps ahead reads as sleep; once it is set back, that credit would keep a child alive for the length of the jump.
+export function dropTakenBackSleep(running: RunningSubagent, now: number) {
+	const record = running.sleepRecord;
+
+	if (record && now < (record.spans.at(-1)?.to ?? now)) record.spans = [];
+}
+
 export function skipSleep(running: RunningSubagent, at: number) {
 	let start = at;
 

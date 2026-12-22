@@ -6,7 +6,7 @@ import type {
 	SubagentTimeoutBudget,
 	SubagentTimeoutKind,
 } from "../types.ts";
-import { recordSleep, skipSleep } from "./awake-time.ts";
+import { dropTakenBackSleep, recordSleep, skipSleep } from "./awake-time.ts";
 
 export const TIMEOUT_KILL_ESCALATION_MS = 5000;
 
@@ -82,6 +82,7 @@ export function creditDeclaredWait(running: RunningSubagent, wait: DeclaredAnswe
 
 // WARNING: reading the awake clock starts a process on macOS; read it only when a limit looks spent, never at every poll.
 export function checkSubagentTimeout(running: RunningSubagent, now: number) {
+	dropTakenBackSleep(running, now);
 	const expired = findSpentTimeout(running, now);
 
 	return expired && recordSleep(running, now) ? findSpentTimeout(running, now) : expired;
@@ -139,6 +140,7 @@ function pinnedIdleDeadline(running: RunningSubagent, wallDeadlineAt: number) {
 }
 
 export function checkSubagentTimeoutWrapUp(running: RunningSubagent, now: number) {
+	dropTakenBackSleep(running, now);
 	const due = findDueWrapUp(running, now);
 
 	return due && recordSleep(running, now) ? findDueWrapUp(running, now) : due;

@@ -116,6 +116,25 @@ void describe("time counted toward a limit", () => {
 		);
 	});
 
+	void it("a clock that jumps ahead and is set back does not lengthen the limit", () => {
+		fc.assert(
+			fc.property(
+				fc.array(fc.oneof(awakeStep, sleepStep), { maxLength: 6 }),
+				fc.integer({ min: LIMIT_MS, max: 90_000_000 }),
+				fc.nat({ max: LIMIT_MS }),
+				(steps, jump, later) => {
+					const { running, clock } = simulate(steps, { timeoutSeconds: LIMIT_SECONDS });
+
+					fc.pre(clock.awake < LIMIT_MS);
+					assert.equal(checkSubagentTimeout(running, clock.now + jump), null, "the jump reads as sleep");
+					clock.now += later;
+					clock.awake += later;
+					assert.equal(checkSubagentTimeout(running, clock.now) !== null, clock.awake >= LIMIT_MS);
+				},
+			),
+		);
+	});
+
 	void it("stops a silent child, not before its idle limit and at most one more idle limit later", () => {
 		fc.assert(
 			fc.property(fc.array(fc.oneof(awakeStep, sleepStep, markStep), { maxLength: 20 }), (steps) => {
