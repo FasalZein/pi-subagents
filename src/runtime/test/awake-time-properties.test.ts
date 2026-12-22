@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import type { RunningSubagent } from "../../types.ts";
 import { MIN_SLEEP_MS, parseDarwinAwakeMs, readAwakeMs, recordSleep, skipSleep } from "../awake-time.ts";
-import { checkSubagentTimeout, getSubagentNextDeadlineAt } from "../timeout-budget.ts";
+import { checkSubagentTimeout, checkSubagentTimeoutWrapUp, getSubagentNextDeadlineAt } from "../timeout-budget.ts";
 import { assert, describe, it } from "../../../test/support/index.ts";
 
 const START = 1_000_000;
@@ -27,7 +27,7 @@ const markStep = fc.record({ kind: fc.constantFrom("look" as const, "progress" a
 type Step = { kind: "awake" | "sleep" | "look" | "progress"; ms: number };
 
 function simulate(steps: readonly Step[], timeoutBudget: RunningSubagent["timeoutBudget"]) {
-	const clock = { now: START, awake: 0 };
+	const clock = { now: START, awake: 0, steady: 0 };
 	const marks = [{ at: START, awake: 0 }];
 
 	const running: RunningSubagent = {
@@ -41,11 +41,19 @@ function simulate(steps: readonly Step[], timeoutBudget: RunningSubagent["timeou
 		startTime: START,
 		sessionFile: "/nonexistent/c.jsonl",
 		timeoutBudget,
-		sleepRecord: { readAwake: () => clock.awake, wallMs: START, awakeMs: 0, spans: [] },
+		sleepRecord: {
+			readAwake: () => clock.awake,
+			readSteady: () => clock.steady,
+			steadyOffsetMs: START,
+			wallMs: START,
+			awakeMs: 0,
+			spans: [],
+		},
 	};
 
 	for (const { kind, ms } of steps) {
 		clock.now += ms;
+		clock.steady += ms;
 
 		if (kind === "awake") clock.awake += ms;
 
@@ -120,16 +128,32 @@ void describe("time counted toward a limit", () => {
 		fc.assert(
 			fc.property(
 				fc.array(fc.oneof(awakeStep, sleepStep), { maxLength: 6 }),
-				fc.integer({ min: LIMIT_MS, max: 90_000_000 }),
+				fc.integer({ min: MIN_SLEEP_MS, max: 90_000_000 }),
+				fc.array(fc.nat({ max: LIMIT_MS / 2 }), { maxLength: 6 }),
 				fc.nat({ max: LIMIT_MS }),
-				(steps, jump, later) => {
+				fc.option(fc.integer({ min: 1, max: 99 }), { nil: undefined }),
+				(steps, jump, ahead, later, timeoutWarnThreshold) => {
 					const { running, clock } = simulate(steps, { timeoutSeconds: LIMIT_SECONDS });
+					running.timeoutWarnThreshold = timeoutWarnThreshold;
 
-					fc.pre(clock.awake < LIMIT_MS);
-					assert.equal(checkSubagentTimeout(running, clock.now + jump), null, "the jump reads as sleep");
-					clock.now += later;
-					clock.awake += later;
-					assert.equal(checkSubagentTimeout(running, clock.now) !== null, clock.awake >= LIMIT_MS);
+					const lookAfter = (ms: number, offset: number) => {
+						clock.now += ms;
+						clock.steady += ms;
+						clock.awake += ms;
+						const spent = checkSubagentTimeout(running, clock.now + offset) !== null;
+						const due = checkSubagentTimeoutWrapUp(running, clock.now + offset) !== null;
+
+						assert.equal(spent, clock.awake >= LIMIT_MS, "the limit");
+						assert.equal(
+							due,
+							clock.awake >= (LIMIT_MS * (timeoutWarnThreshold ?? Number.POSITIVE_INFINITY)) / 100,
+							"the warning",
+						);
+					};
+
+					for (const ms of [0, ...ahead]) lookAfter(ms, jump);
+
+					for (const ms of [0, later]) lookAfter(ms, 0);
 				},
 			),
 		);
@@ -145,6 +169,7 @@ void describe("time counted toward a limit", () => {
 					const wait = (getSubagentNextDeadlineAt(running) ?? 0) - clock.now;
 					assert.ok(wait > 0, `next look in ${wait} ms`);
 					clock.now += wait;
+					clock.steady += wait;
 					clock.awake += wait;
 				}
 

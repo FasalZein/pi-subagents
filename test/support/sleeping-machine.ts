@@ -2,7 +2,14 @@ import type { MockTimers } from "node:test";
 import type { SleepRecord } from "../../src/types.ts";
 
 export function alwaysAwake() {
-	return { readAwake: () => Date.now(), wallMs: 0, awakeMs: 0, spans: [] } satisfies SleepRecord;
+	return {
+		readAwake: () => Date.now(),
+		readSteady: () => Date.now(),
+		steadyOffsetMs: 0,
+		wallMs: 0,
+		awakeMs: 0,
+		spans: [],
+	} satisfies SleepRecord;
 }
 
 export function sleepingMachine(timers: MockTimers) {
@@ -17,7 +24,14 @@ export function sleepingMachine(timers: MockTimers) {
 	};
 
 	return {
-		sleepRecord: { readAwake, wallMs: startedAt, awakeMs: startedAt, spans: [] } satisfies SleepRecord,
+		sleepRecord: {
+			readAwake,
+			readSteady: () => Date.now(),
+			steadyOffsetMs: 0,
+			wallMs: startedAt,
+			awakeMs: startedAt,
+			spans: [],
+		} satisfies SleepRecord,
 		awake(ms: number) {
 			for (let elapsed = 0; elapsed < ms; elapsed += 100) timers.tick(100);
 		},

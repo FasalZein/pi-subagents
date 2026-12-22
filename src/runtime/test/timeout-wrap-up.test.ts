@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { once } from "node:events";
 import { restartSubagentForTimeoutWrapUp } from "../timeout-wrap-up.ts";
+import { alwaysAwake } from "../../../test/support/sleeping-machine.ts";
 import type { PersistedSubagentLaunchMetadata } from "../../session/session-files.ts";
 import type { RunningSubagent } from "../../types.ts";
 import {
@@ -199,7 +200,11 @@ process.stdin.on("end", () => writeFileSync(${JSON.stringify(stdinFile)}, prompt
 		const running = makeRunning(dir, sessionFile);
 		running.startTime -= sleptMs;
 		const from = running.startTime + 2_000;
-		running.sleepRecord = { readAwake: () => undefined, wallMs: 0, awakeMs: 0, spans: [{ from, to: from + sleptMs }] };
+		running.sleepRecord = {
+			...alwaysAwake(),
+			readAwake: () => undefined,
+			spans: [{ from, to: from + sleptMs }],
+		};
 
 		await restartSubagentForTimeoutWrapUp(running, { getShellReadyDelayMs: () => 0 });
 		assert.ok(running.childProcess);

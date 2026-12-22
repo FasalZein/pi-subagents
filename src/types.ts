@@ -44,6 +44,8 @@ export interface SubagentTimeoutBudget {
 
 export interface SleepRecord {
 	readAwake: () => number | undefined;
+	readSteady: () => number;
+	steadyOffsetMs: number;
 	wallMs: number;
 	awakeMs: number;
 	spans: { from: number; to: number }[];

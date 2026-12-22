@@ -33,12 +33,25 @@ export function readAwakeMs() {
 	return parseDarwinAwakeMs(stdout ?? "");
 }
 
+// WARNING: never used to measure sleep; no setting of the wall clock moves it, so a wall clock that falls behind it was set back.
+function readSteadyMs() {
+	return Number(process.hrtime.bigint()) / NS_PER_MS;
+}
+
 export function startSleepRecord(running: RunningSubagent) {
 	if (!running.timeoutBudget || running.sleepRecord) return;
 	const wallMs = Date.now();
 	const awakeMs = readAwakeMs();
 
-	if (awakeMs !== undefined) running.sleepRecord = { readAwake: readAwakeMs, wallMs, awakeMs, spans: [] };
+	if (awakeMs === undefined) return;
+	running.sleepRecord = {
+		readAwake: readAwakeMs,
+		readSteady: readSteadyMs,
+		steadyOffsetMs: wallMs - readSteadyMs(),
+		wallMs,
+		awakeMs,
+		spans: [],
+	};
 }
 
 // WARNING: a look knows how long the machine slept, not when; date the sleep as late as possible, or a stretch that began before it counts it.
@@ -64,7 +77,11 @@ export function recordSleep(running: RunningSubagent, now: number) {
 export function dropTakenBackSleep(running: RunningSubagent, now: number) {
 	const record = running.sleepRecord;
 
-	if (record && now < (record.spans.at(-1)?.to ?? now)) record.spans = [];
+	if (!record) return;
+	const offsetMs = now - record.readSteady();
+
+	if (offsetMs <= record.steadyOffsetMs - MIN_SLEEP_MS) record.spans = [];
+	record.steadyOffsetMs = offsetMs;
 }
 
 export function skipSleep(running: RunningSubagent, at: number) {
