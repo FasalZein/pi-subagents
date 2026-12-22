@@ -32,7 +32,6 @@ import {
 } from "../tools/timeout-reminders.ts";
 import { PI_SUBAGENT_EXEC_COMMAND, SPAWNING_TOOL_NAMES } from "../tools/tool-names.ts";
 import type { RunningSubagent } from "../types.ts";
-import { skipSleep } from "./awake-time.ts";
 import { untilChildSpawns } from "./child-start-wait.ts";
 import { messageRuleEnv, parentIdentityEnv } from "./message-rules.ts";
 import { noSessionEnv } from "../session/ephemeral-session.ts";
@@ -41,6 +40,7 @@ import { PI_SUBAGENT_TREE_DIR } from "./tree-membership.ts";
 import { PI_SUBAGENT_RUN_USAGE_FILE } from "../session/run-usage.ts";
 import { openRunUsageGeneration } from "./child-run-usage.ts";
 import { setWorktreeState } from "./worktree-record-writes.ts";
+import { skipUncountedTime } from "./uncounted-time.ts";
 import { clearStoppedGeneration } from "./worktree-stop-proof.ts";
 import { withinWorktreeRun } from "./worktree-run-end.ts";
 
@@ -85,7 +85,7 @@ function getWrapUpPrompt(running: RunningSubagent) {
 
 	if (!wrapUp) throw new Error("Cannot restart timeout wrap-up before a soft deadline is recorded.");
 	const baseline = wrapUp.kind === "timeout" ? running.startTime : (running.lastProgressAt ?? running.startTime);
-	const spentSeconds = Math.max(0, Math.round((Date.now() - skipSleep(running, baseline)) / 1000));
+	const spentSeconds = Math.max(0, Math.round((Date.now() - skipUncountedTime(running, baseline)) / 1000));
 
 	return (
 		`${formatTimeoutWarning(wrapUp.kind, wrapUp.seconds, spentSeconds)}\n\n` +
@@ -146,8 +146,8 @@ function applyWrapUpBudgetEnv(env: Record<string, string>, running: RunningSubag
 		? String(running.timeoutBudget.idleTimeoutSeconds)
 		: "";
 	env[PI_SUBAGENT_TIMEOUT_WARN_THRESHOLD] = running.timeoutWarnThreshold ? String(running.timeoutWarnThreshold) : "";
-	// WARNING: the child computes its deadlines from this start; the plain start time puts them in the past after a sleep.
-	env[PI_SUBAGENT_TIMEOUT_STARTED_AT] = String(Math.round(skipSleep(running, running.startTime)));
+	// WARNING: the child computes its deadlines from this start; the plain start time puts them in the past after a sleep or a pause.
+	env[PI_SUBAGENT_TIMEOUT_STARTED_AT] = String(Math.round(skipUncountedTime(running, running.startTime)));
 	env[PI_SUBAGENT_TIMEOUT_WRAP_UP] = "1";
 }
 

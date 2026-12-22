@@ -18,12 +18,7 @@ import {
 import { isRefusedSignalError, terminateBackgroundGeneration } from "./background-shutdown.ts";
 import { startSleepRecord } from "./awake-time.ts";
 import { collectChildRunUsage } from "./child-run-usage.ts";
-import {
-	discardDeclaredWait,
-	observeAnswerWait,
-	observeProgressSidecar,
-	observeSessionGrowth,
-} from "./child-progress-observer.ts";
+import { discardRunRecords, observeRunRecords, observeSessionGrowth } from "./child-progress-observer.ts";
 import { type ProcessProbe, type ProcessTableReader, createProcessGroupInspector } from "./process-group-liveness.ts";
 import {
 	TIMEOUT_KILL_CONFIRM_MS,
@@ -307,8 +302,7 @@ function watchBackgroundGeneration(
 		const sessionReadable =
 			observeSessionGrowth(running, now) && (!running.noSession || running.timeoutWarnThreshold !== undefined);
 
-		observeProgressSidecar(running, now);
-		observeAnswerWait(running, now);
+		observeRunRecords(running, now);
 
 		return sessionReadable;
 	};
@@ -348,7 +342,7 @@ function watchBackgroundGeneration(
 			settled = true;
 			cleanup();
 
-			if (outcome.kind !== "detached") discardDeclaredWait(running);
+			if (outcome.kind !== "detached") discardRunRecords(running);
 			resolve(outcome);
 		};
 

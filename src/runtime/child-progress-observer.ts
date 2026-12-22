@@ -5,10 +5,12 @@ import {
 	readAnswerWaitSidecar,
 	readEndedAnswerWaitSidecar,
 } from "../session/answer-wait-sidecar.ts";
+import { clearHoldSidecar, readHoldSidecar } from "../session/hold-sidecar.ts";
 import { readSubagentProgressSidecar } from "../session/progress-sidecar.ts";
 import { readEntriesAfter } from "../session/session.ts";
 import type { RunningSubagent } from "../types.ts";
 import { childProgressAt, creditDeclaredWait, observeProgressStamp, recordProgressAt } from "./timeout-budget.ts";
+import { creditHolds } from "./uncounted-time.ts";
 
 // WARNING: sharing the widget's cursor with the idle clock can let a redraw consume progress and time out a busy child.
 const examined = new WeakMap<RunningSubagent, { entryCount: number; version: string }>();
@@ -51,6 +53,12 @@ export function observeProgressSidecar(running: RunningSubagent, now: number) {
 	} catch {}
 }
 
+export function observeHolds(running: RunningSubagent, now: number) {
+	try {
+		creditHolds(running, readHoldSidecar(running.sessionFile), now);
+	} catch {}
+}
+
 export function observeAnswerWait(running: RunningSubagent, now: number) {
 	try {
 		const wait = readAnswerWaitSidecar(running.sessionFile);
@@ -65,9 +73,16 @@ export function observeAnswerWait(running: RunningSubagent, now: number) {
 	} catch {}
 }
 
-export function discardDeclaredWait(running: RunningSubagent) {
+export function observeRunRecords(running: RunningSubagent, now: number) {
+	observeProgressSidecar(running, now);
+	observeAnswerWait(running, now);
+	observeHolds(running, now);
+}
+
+export function discardRunRecords(running: RunningSubagent) {
 	try {
 		clearAnswerWaitSidecar(running.sessionFile);
 		clearEndedAnswerWaitSidecar(running.sessionFile);
+		clearHoldSidecar(running.sessionFile);
 	} catch {}
 }

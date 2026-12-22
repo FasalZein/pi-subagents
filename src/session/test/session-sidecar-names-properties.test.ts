@@ -26,6 +26,7 @@ const FILE_KINDS = [
 	"progress",
 	"wait",
 	"wait-end",
+	"hold",
 	"vf-attempt",
 ] as const;
 

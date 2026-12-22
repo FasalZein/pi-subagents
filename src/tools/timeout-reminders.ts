@@ -111,7 +111,7 @@ function formatTimeoutLaunchInstruction(
 		"Conversation inherited or forked when this child was launched consumed zero seconds of this run.",
 		"The runtime timestamps and remaining-time messages are authoritative; do not infer elapsed time from transcript length.",
 		...limits,
-		"Time the computer is asleep does not count: it moves the times above later.",
+		"Time the computer is asleep or you are paused does not count: it moves the times above later.",
 		"An interrupt at the warning threshold can cancel an active tool and restart this same session only to report committed work. Plan to finish executable work before that point.",
 	].join(" ");
 }

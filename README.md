@@ -482,13 +482,15 @@ Both limits work for a background child and for a child in a pane. For a backgro
 
 Time the computer is asleep, for example with the lid closed, counts toward neither limit nor toward `timeout-warn-threshold`. Wall-clock times such as the elapsed time in a result still include it. When a limit looks spent, the parent compares the wall clock with a clock that stops during sleep: Node's monotonic clock on Linux, and `sysctl kern.monotonicclock_usecs` on macOS, where Node's own clock runs on during sleep. A difference of a second or more is sleep; a busy computer or a late timer makes no difference between the two. The comparison tells how long the computer slept, not when, so Pi assumes the latest possible time: after a sleep, a silent child can get up to one extra `idle-timeout`, never less than its own. Where neither clock can be read, and on Windows, the limits count wall time.
 
+Time a child is held does not count either. An extension that holds the child's model calls, such as the pause of [herdr-pi](https://github.com/FasalZein/herdr-pi), says so with `pi.events.emit("pi-subagents:hold", { held: true })` in the child, and `{ held: false }` when the calls go on. A child with a limit records these times in a sidecar file (`<session file>.hold`), and its parent leaves them out. A tool or a reply that still runs while the agents are paused is not held yet, so it counts. A child held forever is never stopped by a limit.
+
 When both limits are set, neither resets the other. The first hard limit reached stops the child. If `timeout-warn-threshold` is enabled, the first soft threshold reached starts one wrap-up phase; the other soft threshold no longer starts a second one.
 
 #### Reserve time for a final report
 
 `timeout-warn-threshold` is off until you set it. It is an enforced soft deadline, not a queued advisory steer.
 
-The child receives its clock contract before its first model call. It includes the launch timestamp (for the wrap-up child, moved later by the sleep so far) and says explicitly that inherited or forked conversation consumed zero seconds. The child must use the supplied timestamps instead of estimating elapsed work from transcript length.
+The child receives its clock contract before its first model call. It includes the launch timestamp (for the wrap-up child, moved later by the sleep and the holds so far) and says explicitly that inherited or forked conversation consumed zero seconds. The child must use the supplied timestamps instead of estimating elapsed work from transcript length.
 
 With Pi 0.86 and later, pi-subagents adds the contract to `systemPromptOptions.sections` under `subagent_time_budget`. Pi renders it with the base prompt, structured skills, and sections added by other extensions. Pi 0.85 uses a compatibility path that appends the contract to the assembled prompt.
 
@@ -498,7 +500,7 @@ At the threshold, the parent acts from its own process:
 2. For an interactive child, it closes the child pane.
 3. It reopens the same session with forced auto-exit and a report-only prompt.
 4. The child extension blocks every new tool call in that continuation.
-5. The original hard deadline stays fixed, moved later only by time asleep. Restart time comes out of the reserved remainder.
+5. The original hard deadline stays fixed, moved later only by time asleep or held. Restart time comes out of the reserved remainder.
 
 This is why a long-running tool or custom TUI cannot suppress the wrap-up. Pi normally delivers a steer only after active tool calls finish, and synchronous child code can block the child's event loop. The parent does not wait for either path.
 
@@ -547,8 +549,8 @@ A stopped child cannot report its own result, so the parent reports it:
 
 ```text
 Sub-agent "scout" ran out of time, so the system stopped it after 15m. Its
-agent file sets a limit of 15m for the whole run; time the computer slept does
-not count. A limit stop is not a failure.
+agent file sets a limit of 15m for the whole run; time the computer slept
+or the agent was paused does not count. A limit stop is not a failure.
 
 Partial work from before it stopped. It is incomplete, so check it before you
 trust it:
@@ -2130,7 +2132,7 @@ Pi uses herdr-core when `HC_TERMINAL_ID` is set and the `herdr-core` binary is o
 
 Each interactive child is a herdr-core child terminal of the parent's terminal, with a readable name such as `pi-reviewer-auth-review-3f2a`. The Herdr app and the phone app list it under its parent. herdr-core ends a child when its parent terminal's program ends, except a child whose `parent-close-policy` is `continue`: it starts with `--outlive-parent`. Children start with `--no-notify`, so herdr-core types no notes of its own into the parent. Closing a child kills and removes its terminal.
 
-The parent watches a pane child without polling. The child's launcher (`src/launch/run-child.mjs`) holds a Unix socket connection to its parent Pi, in a private folder under the system temp folder (or under `/tmp` when that path would be too long for a socket; when both are too long, the parent falls back to the screen check below), and sends the child's exit status over it before it exits; the kernel closes the connection when the launcher dies in any other way, also when the pane is closed or the launcher is killed. The parent also follows the child's exit record (`<session file>.exit`, written by `subagent_done`, a question that ends the run, an error or the end of the session) with a file system watch on the session folder, and arms one timer for the next `timeout`, `idle-timeout` or wrap-up deadline. When that timer fires, Pi reads the child's transcript and progress record and dates the progress by the transcript entries' own times and the time the child wrote into the record (never later than the look, and never by a file's modification time, which a file server's clock sets), so a late look never extends the idle limit. While a pane child runs and none of these change, its watch costs the parent no timer, file read or `herdr-core` process. Until the launcher connects, the parent also watches for the done marker the pane's shell writes when the launcher cannot start; when the launcher has not connected after 5 seconds, or a file watch cannot be set up, Pi falls back to checking the child's screen, markers and launcher process once a second until the launcher connects. While the launcher is connected, only the child's exit record or the launcher's end settles the watch: a file watch lost then (its folder replaced or removed) falls back to reading the exit record once a second, never to the screen, the launcher process or a terminal read.
+The parent watches a pane child's end without polling (a child with a time limit is also looked at once a second, to leave out sleep and pauses). The child's launcher (`src/launch/run-child.mjs`) holds a Unix socket connection to its parent Pi, in a private folder under the system temp folder (or under `/tmp` when that path would be too long for a socket; when both are too long, the parent falls back to the screen check below), and sends the child's exit status over it before it exits; the kernel closes the connection when the launcher dies in any other way, also when the pane is closed or the launcher is killed. The parent also follows the child's exit record (`<session file>.exit`, written by `subagent_done`, a question that ends the run, an error or the end of the session) with a file system watch on the session folder, and arms one timer for the next `timeout`, `idle-timeout` or wrap-up deadline. When that timer fires, Pi reads the child's transcript and progress record and dates the progress by the transcript entries' own times and the time the child wrote into the record (never later than the look, and never by a file's modification time, which a file server's clock sets), so a late look never extends the idle limit. While a pane child runs and none of these change, its watch costs the parent no timer, file read or `herdr-core` process. Until the launcher connects, the parent also watches for the done marker the pane's shell writes when the launcher cannot start; when the launcher has not connected after 5 seconds, or a file watch cannot be set up, Pi falls back to checking the child's screen, markers and launcher process once a second until the launcher connects. While the launcher is connected, only the child's exit record or the launcher's end settles the watch: a file watch lost then (its folder replaced or removed) falls back to reading the exit record once a second, never to the screen, the launcher process or a terminal read.
 
 ### Placement
 

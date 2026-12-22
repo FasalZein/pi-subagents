@@ -1,6 +1,6 @@
 import { hasSubagentExitSidecar } from "../session/exit-sidecar.ts";
 import type { RunningSubagent } from "../types.ts";
-import { observeAnswerWait, observeProgressSidecar, observeSessionGrowth } from "./child-progress-observer.ts";
+import { observeHolds, observeRunRecords, observeSessionGrowth } from "./child-progress-observer.ts";
 import {
 	checkSubagentTimeout,
 	checkSubagentTimeoutWrapUp,
@@ -8,6 +8,9 @@ import {
 	type ExpiredTimeoutBudget,
 	getSubagentNextDeadlineAt,
 } from "./timeout-budget.ts";
+
+// WARNING: a sleep is dated only by a look near it; looks at the deadline alone would date a sleep into a later pause and stop the child early.
+const LOOK_INTERVAL_MS = 1000;
 
 export type CloseInteractiveSurface = (abortOnFailure: boolean) => void;
 
@@ -17,10 +20,14 @@ interface InteractiveDeadlineClock {
 }
 
 function observeSessionProgress(running: RunningSubagent, now: number) {
-	if (!running.timeoutBudget?.idleTimeoutSeconds) return;
+	if (!running.timeoutBudget?.idleTimeoutSeconds) {
+		observeHolds(running, now);
+
+		return;
+	}
+
 	observeSessionGrowth(running, now);
-	observeProgressSidecar(running, now);
-	observeAnswerWait(running, now);
+	observeRunRecords(running, now);
 }
 
 function tickDeadlineClock(
@@ -83,7 +90,7 @@ export function createInteractiveDeadlineClock(
 				deadlineTimer = undefined;
 				tick();
 			},
-			Math.max(1, deadlineAt - Date.now()),
+			Math.min(LOOK_INTERVAL_MS, Math.max(1, deadlineAt - Date.now())),
 		);
 		deadlineTimer.unref?.();
 	};

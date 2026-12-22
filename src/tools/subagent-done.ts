@@ -14,6 +14,7 @@ import { filterToolNames, getDeniedToolNames, shouldRegisterSubagentDone } from 
 import { installSubagentContextReminders } from "./context-reminders.ts";
 import { createExitSignalWriter } from "./exit-signal.ts";
 import { installChildProgressStamp } from "./child-progress-stamp.ts";
+import { installHoldRecord } from "./hold-record.ts";
 import { installChildStateRecorder } from "../session/child-state-recorder.ts";
 import { installRunOpenMarker } from "../session/run-open-marker.ts";
 import { installEphemeralSessionExit } from "../session/ephemeral-session.ts";
@@ -88,6 +89,7 @@ export function installSubagentDone(pi: ExtensionAPI, runtime: SubagentDoneRunti
 	installSubagentTimeoutReminders(pi);
 	registerHostedTerminalStatus(pi);
 	installChildProgressStamp(pi);
+	installHoldRecord(pi);
 	installChildStateRecorder(pi);
 	installRunOpenMarker(pi);
 	installEphemeralSessionExit();

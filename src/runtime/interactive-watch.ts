@@ -8,7 +8,7 @@ import { findLastSubagentOutputWithSource, getNewEntries, type SubagentOutput } 
 import type { RunningSubagent, SubagentResult } from "../types.ts";
 import { startSleepRecord } from "./awake-time.ts";
 import { collectChildRunUsage } from "./child-run-usage.ts";
-import { discardDeclaredWait } from "./child-progress-observer.ts";
+import { discardRunRecords } from "./child-progress-observer.ts";
 import { resolveFinalContextUsage } from "./final-context-usage.ts";
 import { createInteractiveDeadlineClock, type CloseInteractiveSurface } from "./interactive-deadline-clock.ts";
 import { InteractiveWatchDetachedError, waitForInteractiveExit } from "./interactive-exit-wait.ts";
@@ -476,7 +476,7 @@ async function watchInteractiveGeneration(
 		running.detachWatch = undefined;
 		clock.dispose();
 
-		if (!detached) discardDeclaredWait(running);
+		if (!detached) discardRunRecords(running);
 	}
 }
 

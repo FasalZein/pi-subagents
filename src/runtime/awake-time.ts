@@ -83,11 +83,3 @@ export function dropTakenBackSleep(running: RunningSubagent, now: number) {
 	if (offsetMs <= record.steadyOffsetMs - MIN_SLEEP_MS) record.spans = [];
 	record.steadyOffsetMs = offsetMs;
 }
-
-export function skipSleep(running: RunningSubagent, at: number) {
-	let start = at;
-
-	for (const { from, to } of running.sleepRecord?.spans ?? []) start += Math.max(0, to - Math.max(from, at));
-
-	return start;
-}

@@ -16,6 +16,7 @@ const SIDECAR_KINDS = [
 	"progress",
 	"wait",
 	"wait-end",
+	"hold",
 	"vf-attempt",
 	"run-usage",
 ] as const;

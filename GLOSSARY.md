@@ -153,6 +153,10 @@ _Avoid_: Question timeout, wait timeout.
 The wait of a child for the answer to its open question, announced to its parent by a record beside its session file (`<session file>.wait`) while the wait lasts: in `subagent_wait_answer`, or with its interactive pane held open. Only a child with an `idle-timeout` writes the record, and the parent's idle clock counts the wait as progress up to the reply deadline, and no further. An open question alone is not a declared wait.
 _Avoid_: Idle pause, wait heartbeat.
 
+**Hold**:
+The time an extension keeps a child's next model call back, for example while all agents are paused. The child records it beside its session file (`<session file>.hold`), and neither time limit counts it.
+_Avoid_: Freeze, suspend.
+
 **Late reply**:
 A reply to a question whose run already ended without the answer. It arrives as an ordinary message, marked late in its envelope, and answers nothing.
 _Avoid_: Stale answer, expired reply.

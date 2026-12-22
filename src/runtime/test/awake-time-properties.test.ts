@@ -1,6 +1,7 @@
 import * as fc from "fast-check";
 import type { RunningSubagent } from "../../types.ts";
-import { MIN_SLEEP_MS, parseDarwinAwakeMs, readAwakeMs, recordSleep, skipSleep } from "../awake-time.ts";
+import { MIN_SLEEP_MS, parseDarwinAwakeMs, readAwakeMs, recordSleep } from "../awake-time.ts";
+import { skipUncountedTime } from "../uncounted-time.ts";
 import { checkSubagentTimeout, checkSubagentTimeoutWrapUp, getSubagentNextDeadlineAt } from "../timeout-budget.ts";
 import { assert, describe, it } from "../../../test/support/index.ts";
 
@@ -76,13 +77,13 @@ void describe("time counted toward a limit", () => {
 				recordSleep(running, clock.now);
 
 				for (const mark of marks) {
-					const counted = clock.now - skipSleep(running, mark.at);
+					const counted = clock.now - skipUncountedTime(running, mark.at);
 					const awake = clock.awake - mark.awake;
 
 					assert.ok(counted >= 0 && counted <= awake, `counted ${counted} of ${awake} ms awake`);
 				}
 
-				assert.equal(clock.now - skipSleep(running, START), clock.awake, "the run's own count is exact");
+				assert.equal(clock.now - skipUncountedTime(running, START), clock.awake, "the run's own count is exact");
 			}),
 		);
 	});
@@ -92,7 +93,7 @@ void describe("time counted toward a limit", () => {
 			fc.property(fc.array(fc.oneof(awakeStep, napStep, markStep), { maxLength: 20 }), (steps) => {
 				const { running, clock } = simulate(steps, { timeoutSeconds: LIMIT_SECONDS });
 				recordSleep(running, clock.now);
-				const excess = clock.now - skipSleep(running, START) - clock.awake;
+				const excess = clock.now - skipUncountedTime(running, START) - clock.awake;
 
 				assert.ok(excess >= 0 && excess < MIN_SLEEP_MS, `excess ${excess}`);
 			}),
@@ -106,7 +107,7 @@ void describe("time counted toward a limit", () => {
 
 				assert.equal(recordSleep(running, clock.now), false);
 
-				for (const mark of marks) assert.equal(skipSleep(running, mark.at), mark.at);
+				for (const mark of marks) assert.equal(skipUncountedTime(running, mark.at), mark.at);
 			}),
 		);
 	});
