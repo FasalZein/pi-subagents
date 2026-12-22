@@ -15,6 +15,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "../../../test/support/index.ts";
+import { alwaysAwake } from "../../../test/support/sleeping-machine.ts";
 
 const HARD_BUDGET_S = 10;
 
@@ -76,6 +77,7 @@ function watchFailedWrapUpStart(hooks: FailedStartHooks) {
 		async: true,
 		noSession: true,
 		startTime: Date.now() - ELAPSED_AT_WRAP_UP_MS,
+		sleepRecord: alwaysAwake(),
 		sessionFile,
 		abortController: controller,
 		timeoutBudget: { timeoutSeconds: HARD_BUDGET_S },

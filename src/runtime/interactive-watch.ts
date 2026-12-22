@@ -6,12 +6,13 @@ import { consumeSubagentExitSignal } from "../mux.ts";
 import { getInteractiveProcessFile, getSpawnedMarkerFile } from "../session/interactive-process.ts";
 import { findLastSubagentOutputWithSource, getNewEntries, type SubagentOutput } from "../session/session.ts";
 import type { RunningSubagent, SubagentResult } from "../types.ts";
+import { startSleepRecord } from "./awake-time.ts";
 import { collectChildRunUsage } from "./child-run-usage.ts";
 import { discardDeclaredWait } from "./child-progress-observer.ts";
 import { resolveFinalContextUsage } from "./final-context-usage.ts";
 import { createInteractiveDeadlineClock, type CloseInteractiveSurface } from "./interactive-deadline-clock.ts";
 import { InteractiveWatchDetachedError, waitForInteractiveExit } from "./interactive-exit-wait.ts";
-import type { DueTimeoutWrapUp, ExpiredTimeoutBudget } from "./timeout-budget.ts";
+import { beginTimeoutWrapUp, type DueTimeoutWrapUp, type ExpiredTimeoutBudget } from "./timeout-budget.ts";
 import { startTimeoutWrapUpWithinDeadline } from "./timeout-restart.ts";
 import { withTimeoutWrapUp, writeTimeoutVerdict } from "./timeout-result.ts";
 
@@ -236,11 +237,7 @@ function openInteractiveWrapUpWindow(
 	closeSurface: CloseInteractiveSurface,
 	wrapUp: DueTimeoutWrapUp,
 ) {
-	running.timeoutWrapUp = wrapUp;
-
-	const baseline = wrapUp.kind === "timeout" ? running.startTime : (running.lastProgressAt ?? running.startTime);
-
-	running.timeoutWrapUpDeadlineAt = baseline + wrapUp.seconds * 1000;
+	beginTimeoutWrapUp(running, wrapUp);
 	closeSurface(false);
 }
 
@@ -421,6 +418,7 @@ async function watchInteractiveGeneration(
 		void closeTimedOutSurface(running, runtime, abortOnFailure);
 
 	let timeLimitClosedPane = false;
+	startSleepRecord(running);
 
 	const clock = createInteractiveDeadlineClock(
 		running,

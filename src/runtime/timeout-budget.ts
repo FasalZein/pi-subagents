@@ -6,6 +6,7 @@ import type {
 	SubagentTimeoutBudget,
 	SubagentTimeoutKind,
 } from "../types.ts";
+import { recordSleep, skipSleep } from "./awake-time.ts";
 
 export const TIMEOUT_KILL_ESCALATION_MS = 5000;
 
@@ -79,7 +80,14 @@ export function creditDeclaredWait(running: RunningSubagent, wait: DeclaredAnswe
 	if (creditedTo > (running.lastProgressAt ?? running.startTime)) running.lastProgressAt = creditedTo;
 }
 
+// WARNING: reading the awake clock starts a process on macOS; read it only when a limit looks spent, never at every poll.
 export function checkSubagentTimeout(running: RunningSubagent, now: number) {
+	const expired = findSpentTimeout(running, now);
+
+	return expired && recordSleep(running, now) ? findSpentTimeout(running, now) : expired;
+}
+
+function findSpentTimeout(running: RunningSubagent, now: number) {
 	if (!running.timeoutBudget || running.timeoutExpiry) return null;
 
 	const hard = spentHardTimeout(running, now);
@@ -96,8 +104,8 @@ export function checkSubagentTimeout(running: RunningSubagent, now: number) {
 
 	return findExpiredTimeoutBudget(
 		running.timeoutBudget,
-		running.startTime,
-		running.lastProgressAt ?? running.startTime,
+		skipSleep(running, running.startTime),
+		skipSleep(running, running.lastProgressAt ?? running.startTime),
 		now,
 	);
 }
@@ -105,7 +113,7 @@ export function checkSubagentTimeout(running: RunningSubagent, now: number) {
 function spentHardTimeout(running: RunningSubagent, now: number) {
 	const seconds = running.timeoutBudget?.timeoutSeconds;
 
-	return seconds !== undefined && now - running.startTime >= seconds * 1000
+	return seconds !== undefined && now - skipSleep(running, running.startTime) >= seconds * 1000
 		? ({ kind: "timeout", seconds } satisfies ExpiredTimeoutBudget)
 		: undefined;
 }
@@ -115,17 +123,35 @@ function idleWrapUpDeadline(running: RunningSubagent) {
 
 	if (wrapUp?.kind !== "idle-timeout" || running.timeoutWrapUpDeadlineAt === undefined) return undefined;
 
-	return { seconds: wrapUp.seconds, deadlineAt: running.timeoutWrapUpDeadlineAt };
+	return { seconds: wrapUp.seconds, deadlineAt: pinnedIdleDeadline(running, running.timeoutWrapUpDeadlineAt) };
+}
+
+export function beginTimeoutWrapUp(running: RunningSubagent, wrapUp: DueTimeoutWrapUp) {
+	const baseline = wrapUp.kind === "timeout" ? running.startTime : (running.lastProgressAt ?? running.startTime);
+	running.timeoutWrapUp = wrapUp;
+	running.timeoutWrapUpDeadlineAt = baseline + wrapUp.seconds * 1000;
+}
+
+function pinnedIdleDeadline(running: RunningSubagent, wallDeadlineAt: number) {
+	const limitMs = (running.timeoutWrapUp?.seconds ?? 0) * 1000;
+
+	return skipSleep(running, wallDeadlineAt - limitMs) + limitMs;
 }
 
 export function checkSubagentTimeoutWrapUp(running: RunningSubagent, now: number) {
+	const due = findDueWrapUp(running, now);
+
+	return due && recordSleep(running, now) ? findDueWrapUp(running, now) : due;
+}
+
+function findDueWrapUp(running: RunningSubagent, now: number) {
 	if (!running.timeoutBudget || !running.timeoutWarnThreshold || running.timeoutWrapUp) return null;
 
 	return findDueTimeoutWrapUp(
 		running.timeoutBudget,
 		running.timeoutWarnThreshold,
-		running.startTime,
-		running.lastProgressAt ?? running.startTime,
+		skipSleep(running, running.startTime),
+		skipSleep(running, running.lastProgressAt ?? running.startTime),
 		now,
 	);
 }
@@ -135,7 +161,7 @@ export function getSubagentHardDeadlineAt(running: RunningSubagent) {
 	const deadlines: number[] = [];
 
 	if (running.timeoutBudget.timeoutSeconds) {
-		deadlines.push(running.startTime + running.timeoutBudget.timeoutSeconds * 1000);
+		deadlines.push(skipSleep(running, running.startTime) + running.timeoutBudget.timeoutSeconds * 1000);
 	}
 
 	const idleDeadline = idleHardDeadline(running);
@@ -151,8 +177,8 @@ function idleHardDeadline(running: RunningSubagent) {
 	if (!seconds) return undefined;
 
 	return running.timeoutWrapUp?.kind === "idle-timeout" && running.timeoutWrapUpDeadlineAt !== undefined
-		? running.timeoutWrapUpDeadlineAt
-		: (running.lastProgressAt ?? running.startTime) + seconds * 1000;
+		? pinnedIdleDeadline(running, running.timeoutWrapUpDeadlineAt)
+		: skipSleep(running, running.lastProgressAt ?? running.startTime) + seconds * 1000;
 }
 
 export function getSubagentNextDeadlineAt(running: RunningSubagent) {
@@ -175,12 +201,14 @@ function pushWarnDeadlines(deadlines: number[], running: RunningSubagent) {
 	if (!budget || !running.timeoutWarnThreshold || running.timeoutWrapUp) return;
 
 	if (budget.timeoutSeconds) {
-		deadlines.push(running.startTime + (budget.timeoutSeconds * 1000 * running.timeoutWarnThreshold) / 100);
+		deadlines.push(
+			skipSleep(running, running.startTime) + (budget.timeoutSeconds * 1000 * running.timeoutWarnThreshold) / 100,
+		);
 	}
 
 	if (budget.idleTimeoutSeconds) {
 		deadlines.push(
-			(running.lastProgressAt ?? running.startTime) +
+			skipSleep(running, running.lastProgressAt ?? running.startTime) +
 				(budget.idleTimeoutSeconds * 1000 * running.timeoutWarnThreshold) / 100,
 		);
 	}
@@ -271,9 +299,9 @@ export function formatTimeoutOutcome(
 	const headline =
 		result.timedOut === "idle-timeout"
 			? `Sub-agent "${result.name}" stopped producing output, so the system stopped it ` +
-				`after ${formatElapsed(result.elapsed)}. Its agent file sets a limit of ${budget} without output; messages you sent it do not count as its output.`
+				`after ${formatElapsed(result.elapsed)}. Its agent file sets a limit of ${budget} without output; time the computer slept does not count, and messages you sent it do not count as its output.`
 			: `Sub-agent "${result.name}" ran out of time, so the system stopped it ` +
-				`after ${formatElapsed(result.elapsed)}. Its agent file sets a limit of ${budget} for the whole run.`;
+				`after ${formatElapsed(result.elapsed)}. Its agent file sets a limit of ${budget} for the whole run; time the computer slept does not count.`;
 
 	const body = hasOutput
 		? `Partial work from before it stopped. It is incomplete, so check it before you trust it:\n\n${result.summary}`

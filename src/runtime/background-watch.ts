@@ -16,6 +16,7 @@ import {
 	buildBackgroundWrapUpStartupFailure,
 } from "./background-exit-summary.ts";
 import { isRefusedSignalError, terminateBackgroundGeneration } from "./background-shutdown.ts";
+import { startSleepRecord } from "./awake-time.ts";
 import { collectChildRunUsage } from "./child-run-usage.ts";
 import {
 	discardDeclaredWait,
@@ -27,6 +28,7 @@ import { type ProcessProbe, type ProcessTableReader, createProcessGroupInspector
 import {
 	TIMEOUT_KILL_CONFIRM_MS,
 	TIMEOUT_KILL_ESCALATION_MS,
+	beginTimeoutWrapUp,
 	checkSubagentTimeout,
 	checkSubagentTimeoutWrapUp,
 	getSubagentNextDeadlineAt,
@@ -295,6 +297,7 @@ function watchBackgroundGeneration(
 
 	if (!child) throw new Error("A background watch needs a launched child process.");
 	running.terminalSummaryReaped = false;
+	startSleepRecord(running);
 	const processGroupPid = child.pid;
 	const terminalGraceMs = 1000;
 	const killEscalationMs = options.timeoutKillEscalationMs ?? TIMEOUT_KILL_ESCALATION_MS;
@@ -404,17 +407,14 @@ function watchBackgroundGeneration(
 			if (!due || running.timeoutWrapUpMode) return false;
 
 			if (hasSubagentExitSidecar(running.sessionFile)) return false;
-			running.timeoutWrapUp = due;
-			const baseline = due.kind === "timeout" ? running.startTime : (running.lastProgressAt ?? running.startTime);
-			running.timeoutWrapUpDeadlineAt = baseline + due.seconds * 1000;
+			beginTimeoutWrapUp(running, due);
 			beginKill();
 
 			return true;
 		};
 
 		const checkTimeoutDeadlines = (now: number) => {
-			if (enforceTimeoutBudget(now)) return;
-			enforceTimeoutWrapUp(now);
+			if (!enforceTimeoutBudget(now)) enforceTimeoutWrapUp(now);
 		};
 
 		const armDeadlineTimer = () => {

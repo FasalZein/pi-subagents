@@ -8,6 +8,7 @@ import { writeSubagentExitSidecar } from "../../src/session/exit-sidecar.ts";
 import type { RunningSubagent, SubagentResult, SubagentTimeoutBudget } from "../../src/types.ts";
 import { ChildWithPid } from "../support/child-with-pid.ts";
 import { afterEach, assert, createSessionFile, createTestDir, describe, it, rmSync } from "../support/index.ts";
+import { alwaysAwake } from "../support/sleeping-machine.ts";
 
 const UNREACHABLE_PID = 42_424_242;
 
@@ -77,6 +78,7 @@ function makeRunning(
 		parentClosePolicy: "terminate",
 		async: true,
 		startTime: Date.now(),
+		sleepRecord: alwaysAwake(),
 		sessionFile: makeSession(),
 		timeoutBudget,
 		childProcess,

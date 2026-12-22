@@ -480,13 +480,15 @@ Both fields take whole seconds. If the value is not a positive whole number, the
 
 Both limits work for a background child and for a child in a pane. For a background child, Pi sends `SIGTERM` to the process group. Five seconds later Pi sends `SIGKILL`, but only while the process group may still hold a running process. Pi reports the result only after the group has stopped. A group that holds only defunct (zombie) processes counts as stopped, because no signal can remove them and they cannot run. Pi tells zombies from running processes with `ps` on Linux and macOS. Where `ps` is missing, fails, or prints output Pi cannot read, Pi cannot prove the group stopped. The `SIGKILL` never waits for a `ps` scan, and the cleanup deadline is fixed from the first `SIGTERM`: the five-second grace plus one second, whether or not the child process ever exits. At that deadline Pi delivers the result with the kill marked as unconfirmed. The parent message warns that processes may still run, and a result with an unconfirmed kill is never filed as a completion, also for an abort or a wrap-up where no limit expired. In a wrap-up Pi starts no continuation beside a group that may still run. For a child in a pane, Pi closes the pane, because there is no separate process to signal. If the close fails, Pi tries again. If every try fails, the result says so.
 
+Time the computer is asleep, for example with the lid closed, counts toward neither limit nor toward `timeout-warn-threshold`. Wall-clock times such as the elapsed time in a result still include it. When a limit looks spent, the parent compares the wall clock with a clock that stops during sleep: Node's monotonic clock on Linux, and `sysctl kern.monotonicclock_usecs` on macOS, where Node's own clock runs on during sleep. A difference of a second or more is sleep; a busy computer or a late timer makes no difference between the two. The comparison tells how long the computer slept, not when, so Pi assumes the latest possible time: after a sleep, a silent child can get up to one extra `idle-timeout`, never less than its own. Where neither clock can be read, and on Windows, the limits count wall time.
+
 When both limits are set, neither resets the other. The first hard limit reached stops the child. If `timeout-warn-threshold` is enabled, the first soft threshold reached starts one wrap-up phase; the other soft threshold no longer starts a second one.
 
 #### Reserve time for a final report
 
 `timeout-warn-threshold` is off until you set it. It is an enforced soft deadline, not a queued advisory steer.
 
-The child receives its clock contract before its first model call. It includes the launch timestamp and says explicitly that inherited or forked conversation consumed zero seconds. The child must use the supplied timestamps instead of estimating elapsed work from transcript length.
+The child receives its clock contract before its first model call. It includes the launch timestamp (for the wrap-up child, moved later by the sleep so far) and says explicitly that inherited or forked conversation consumed zero seconds. The child must use the supplied timestamps instead of estimating elapsed work from transcript length.
 
 With Pi 0.86 and later, pi-subagents adds the contract to `systemPromptOptions.sections` under `subagent_time_budget`. Pi renders it with the base prompt, structured skills, and sections added by other extensions. Pi 0.85 uses a compatibility path that appends the contract to the assembled prompt.
 
@@ -496,7 +498,7 @@ At the threshold, the parent acts from its own process:
 2. For an interactive child, it closes the child pane.
 3. It reopens the same session with forced auto-exit and a report-only prompt.
 4. The child extension blocks every new tool call in that continuation.
-5. The original hard deadline stays fixed. Restart time comes out of the reserved remainder.
+5. The original hard deadline stays fixed, moved later only by time asleep. Restart time comes out of the reserved remainder.
 
 This is why a long-running tool or custom TUI cannot suppress the wrap-up. Pi normally delivers a steer only after active tool calls finish, and synchronous child code can block the child's event loop. The parent does not wait for either path.
 
@@ -545,7 +547,8 @@ A stopped child cannot report its own result, so the parent reports it:
 
 ```text
 Sub-agent "scout" ran out of time, so the system stopped it after 15m. Its
-agent file sets a limit of 15m for the whole run. A limit stop is not a failure.
+agent file sets a limit of 15m for the whole run; time the computer slept does
+not count. A limit stop is not a failure.
 
 Partial work from before it stopped. It is incomplete, so check it before you
 trust it:

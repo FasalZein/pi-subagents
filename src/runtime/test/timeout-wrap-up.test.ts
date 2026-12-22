@@ -184,6 +184,35 @@ process.stdin.on("end", () => writeFileSync(${JSON.stringify(stdinFile)}, prompt
 		assert.match(prompt, /Report your result now/i);
 	});
 
+	void it("tells the continuation its clock without the time asleep", async () => {
+		const dir = createTestDir();
+		const envFile = join(dir, "env.txt");
+		const promptFile = join(dir, "prompt.txt");
+		process.env.PI_SUBAGENT_PI_COMMAND = writeExecutable(
+			dir,
+			"clock-pi",
+			`#!/usr/bin/env bash\nprintf %s "$PI_SUBAGENT_TIMEOUT_STARTED_AT" > '${envFile}'\ncat > '${promptFile}'\n`,
+		);
+		const sessionFile = join(dir, "child.jsonl");
+		writeFileSync(sessionFile, `${JSON.stringify({ type: "session", version: 3, id: "child", cwd: dir })}\n`);
+		const sleptMs = 5_400_000;
+		const running = makeRunning(dir, sessionFile);
+		running.startTime -= sleptMs;
+		const from = running.startTime + 2_000;
+		running.sleepRecord = { readAwake: () => undefined, wallMs: 0, awakeMs: 0, spans: [{ from, to: from + sleptMs }] };
+
+		await restartSubagentForTimeoutWrapUp(running, { getShellReadyDelayMs: () => 0 });
+		assert.ok(running.childProcess);
+		running.childProcess.ref();
+		await once(running.childProcess, "exit");
+
+		assert.equal(await readNonEmptyFileEventually(envFile), String(running.startTime + sleptMs));
+		assert.match(
+			await readNonEmptyFileEventually(promptFile),
+			/you have been running for (8|9|10)s, and your limit is 10s/,
+		);
+	});
+
 	void it("keeps the tail of the wrap-up child's output while the parent owns its streams", async () => {
 		const dir = createTestDir();
 

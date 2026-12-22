@@ -144,6 +144,7 @@ void describe("timeout reminder installation", () => {
 		assert.match(contract, /process restart.*will not reset/i);
 		assert.match(contract, /conversation inherited or forked.*consumed zero seconds/i);
 		assert.match(contract, /parent runtime will interrupt.*50%/i);
+		assert.match(contract, /asleep does not count.*moves the times above later/i);
 		assert.doesNotMatch(contract, /wrap-up mode is active/);
 		assert.deepEqual(recorder.sentUserMessages, []);
 	});

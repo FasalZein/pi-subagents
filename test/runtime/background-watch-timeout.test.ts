@@ -21,6 +21,7 @@ import {
 	it,
 	rmSync,
 } from "../support/index.ts";
+import { alwaysAwake } from "../support/sleeping-machine.ts";
 import { ChildWithPid } from "../support/child-with-pid.ts";
 
 const dirs: string[] = [];
@@ -153,6 +154,7 @@ function makeRunning(
 		parentClosePolicy: "terminate",
 		async: true,
 		startTime: Date.now(),
+		sleepRecord: alwaysAwake(),
 		sessionFile,
 		timeoutBudget,
 		childProcess,

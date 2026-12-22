@@ -1,4 +1,5 @@
 import type { RunningSubagent } from "../types.ts";
+import { recordSleep } from "./awake-time.ts";
 import { checkSubagentTimeout, getSubagentHardDeadlineAt, type ExpiredTimeoutBudget } from "./timeout-budget.ts";
 
 type TimeoutRestartOutcome =
@@ -18,7 +19,7 @@ export async function startTimeoutWrapUpWithinDeadline(
 	parentSignal: AbortSignal,
 	runtime: TimeoutRestartRuntime,
 ) {
-	const hardDeadlineAt = getSubagentHardDeadlineAt(running);
+	let hardDeadlineAt = getSubagentHardDeadlineAt(running);
 	const restartAbort = new AbortController();
 	let deadlineReached = false;
 	let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -34,21 +35,31 @@ export async function startTimeoutWrapUpWithinDeadline(
 
 	runtime.handedOff?.addEventListener("abort", handOff, { once: true });
 
-	if (hardDeadlineAt !== undefined) {
+	const armHardDeadline = () => {
+		if (runtime.handedOff?.aborted) return;
+		hardDeadlineAt = getSubagentHardDeadlineAt(running);
+
+		if (hardDeadlineAt === undefined) return;
 		const delay = hardDeadlineAt - Date.now();
 
-		if (delay <= 0) {
-			deadlineReached = true;
-			restartAbort.abort(new Error("The original sub-agent hard deadline was reached during wrap-up restart."));
-		} else {
-			deadlineTimer = setTimeout(() => {
-				if (runtime.handedOff?.aborted) return;
-				deadlineReached = true;
-				restartAbort.abort(new Error("The original sub-agent hard deadline was reached during wrap-up restart."));
-			}, delay);
+		if (delay > 0) {
+			deadlineTimer = setTimeout(armHardDeadline, delay);
 			deadlineTimer.unref?.();
+
+			return;
 		}
-	}
+
+		if (recordSleep(running, Date.now())) {
+			armHardDeadline();
+
+			return;
+		}
+
+		deadlineReached = true;
+		restartAbort.abort(new Error("The original sub-agent hard deadline was reached during wrap-up restart."));
+	};
+
+	armHardDeadline();
 
 	const stopStarted = async () => {
 		try {

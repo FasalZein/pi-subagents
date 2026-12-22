@@ -42,6 +42,13 @@ export interface SubagentTimeoutBudget {
 	idleTimeoutSeconds?: number;
 }
 
+export interface SleepRecord {
+	readAwake: () => number | undefined;
+	wallMs: number;
+	awakeMs: number;
+	spans: { from: number; to: number }[];
+}
+
 export interface SubagentParamsInput {
 	name: string;
 	task: string;
@@ -143,6 +150,7 @@ export interface RunningSubagent {
 	timeoutWrapUp?: { kind: SubagentTimeoutKind; seconds: number; threshold: number };
 	timeoutWrapUpMode?: boolean;
 	timeoutWrapUpDeadlineAt?: number;
+	sleepRecord?: SleepRecord;
 	lastProgressAt?: number;
 	progressStamp?: string;
 	timeoutExpiry?: { kind: SubagentTimeoutKind; seconds: number };

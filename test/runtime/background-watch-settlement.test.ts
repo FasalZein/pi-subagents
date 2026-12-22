@@ -17,6 +17,7 @@ import {
 	it,
 	rmSync,
 } from "../support/index.ts";
+import { alwaysAwake } from "../support/sleeping-machine.ts";
 import { ChildWithPid } from "../support/child-with-pid.ts";
 
 const UNREACHABLE_PID = 42_424_242;
@@ -86,6 +87,7 @@ function makeRunning(child: ChildProcess, overrides: Partial<RunningSubagent> = 
 		parentClosePolicy: "terminate",
 		async: true,
 		startTime: Date.now(),
+		sleepRecord: alwaysAwake(),
 		sessionFile: makeSession(),
 		childProcess: child,
 		...overrides,
