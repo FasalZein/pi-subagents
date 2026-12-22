@@ -17,8 +17,9 @@ export function creditHolds(running: RunningSubagent, reported: readonly HoldSpa
 
 		if (to === undefined) holds.open = true;
 		else if (to < from) continue;
-		const end = to !== undefined && from > now ? to : Math.min(to ?? now, now);
 		const seen = holds.spans.find((span) => span.reportedFrom === from);
+		// WARNING: an end still ahead of a clock that was set back must not move with each look, or work counts as held.
+		const end = to === undefined ? now : to <= now || from > now ? to : Math.min(seen?.to ?? now, now);
 
 		if (!seen) {
 			holds.spans.push({ reportedFrom: from, from: Math.min(from, end), to: end });

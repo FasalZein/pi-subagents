@@ -198,6 +198,19 @@ void describe("time an agent is held", () => {
 		}
 	});
 
+	void it("a hold that ended while the clock was ahead does not count the work after it", () => {
+		const running = unwatchedChild();
+		const from = START + 1000;
+		const to = START + 3_600_000;
+		creditHolds(running, [{ from }], from);
+		creditHolds(running, [{ from, to }], to);
+		creditHolds(running, [{ from, to }], START + 5000);
+		const credited = skipUncountedTime(running, START);
+		creditHolds(running, [{ from, to }], START + LIMIT_MS);
+
+		assert.equal(skipUncountedTime(running, START), credited);
+	});
+
 	void it("a read that fails while held does not end the hold", () => {
 		const running = unwatchedChild();
 		writeHoldSidecar(running.sessionFile, [{ from: START + 1000 }]);
