@@ -266,7 +266,7 @@ function streakAlert(child: RunningSubagent, state: ChildStateSnapshot) {
 
 	return {
 		customType: ATTENTION_ALERT_MESSAGE_TYPE,
-		content: streakAlertText(child, state, details),
+		content: streakAlertText(child, state, details, isResumeBlockedByContext(child.sessionFile)),
 		display: true,
 		details,
 	} satisfies AttentionAlertMessage;
