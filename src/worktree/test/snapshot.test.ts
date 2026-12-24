@@ -226,6 +226,27 @@ void describe("launch snapshot", () => {
 		assert.deepEqual(treePaths(repo, snapshot.commit), ["a.txt", "agent/settings.json"]);
 	});
 
+	void it("snapshots a checkout whose .gitignore already ignores the cache folder (allow-list .gitignore)", async (t) => {
+		const repo = createCommittedRepository(join(createTestDir(), "repo"), {
+			".gitignore": "/*\n!/.gitignore\n!/a.txt\n!/b.txt\n",
+			"a.txt": "alpha\n",
+		});
+
+		const saved = process.env.PI_SUBAGENT_CACHE_DIR;
+		t.after(() => {
+			if (saved === undefined) delete process.env.PI_SUBAGENT_CACHE_DIR;
+			else process.env.PI_SUBAGENT_CACHE_DIR = saved;
+		});
+		process.env.PI_SUBAGENT_CACHE_DIR = join(repo, "cache", "pi-subagents");
+		mkdirSync(join(repo, "cache", "pi-subagents", "projects", "repo"), { recursive: true });
+		writeFileSync(join(repo, "cache", "pi-subagents", "projects", "repo", "task.md"), "secret task\n");
+		writeFileSync(join(repo, "b.txt"), "kept\n");
+
+		const snapshot = await snapshotCheckout(await describeCheckout(repo), LAUNCH_SNAPSHOT);
+
+		assert.deepEqual(treePaths(repo, snapshot.commit), [".gitignore", "a.txt", "b.txt"]);
+	});
+
 	void it("leaves out the cache's own folders when the cache folder is the checkout itself", async (t) => {
 		const repo = createCommittedRepository(join(createTestDir(), "repo"));
 		const saved = process.env.PI_SUBAGENT_CACHE_DIR;
