@@ -1,3 +1,4 @@
+import { runHadExecCommand } from "../runtime/wrap-up-exec-command.ts";
 import { renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -474,6 +475,7 @@ async function startInteractiveChild(
 		model: prepared.effectiveModel,
 		modelRef: prepared.effectiveModelRef,
 		launchMetadata: launch.launchMetadata,
+		execCommandInRun: runHadExecCommand(launch.envVars),
 		parentInbox: launch.envVars.PI_SUBAGENT_PARENT_INBOX,
 		treeDirectory: launch.envVars.PI_SUBAGENT_TREE_DIR,
 		runUsageFiles: runUsageFilesOf(launch.envVars),

@@ -54,6 +54,7 @@ export function buildResumedRunningRecord(options: {
 	treeDirectory: string;
 	runUsageFiles: string[];
 	surfaceOwner: SurfaceOwner | undefined;
+	execCommandInRun: boolean;
 }) {
 	const { invocationMetadata, metadata, runtime } = options;
 	const { resumedAsync, blocking } = resolveResumeAsyncState(invocationMetadata, metadata);
@@ -85,6 +86,7 @@ export function buildResumedRunningRecord(options: {
 		model: invocationMetadata?.model,
 		modelRef: invocationMetadata?.modelRef,
 		launchMetadata: options.resumedInvocationMetadata,
+		execCommandInRun: options.execCommandInRun,
 		parentInbox: options.parentInbox,
 		treeDirectory: options.treeDirectory,
 		runUsageFiles: options.runUsageFiles,

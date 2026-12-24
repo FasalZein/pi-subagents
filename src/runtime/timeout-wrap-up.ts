@@ -201,12 +201,12 @@ async function getWrapUpLaunchParts(running: RunningSubagent, signal?: AbortSign
 	if (running.modelRef) invocationMetadata.modelRef = running.modelRef;
 
 	const extensionArgs = getExtensionLaunchArgs(invocationMetadata.extensions, subagentDonePath, false);
-	const execCommand = wrapUpExecCommandLaunch(invocationMetadata);
+	const sessionArgs = await getPersistedSessionParityArgs(invocationMetadata, running.mode, false);
+	const execCommand = wrapUpExecCommandLaunch(invocationMetadata, running.execCommandInRun, sessionArgs);
 
-	const parityArgs = [
-		...getPersistedPromptLaunchArgs(invocationMetadata),
-		...(await getPersistedSessionParityArgs(execCommand.metadata, running.mode, false)),
-	].filter((arg) => arg !== "--no-session");
+	const parityArgs = [...getPersistedPromptLaunchArgs(invocationMetadata), ...execCommand.args].filter(
+		(arg) => arg !== "--no-session",
+	);
 
 	throwIfAborted(signal);
 	const env = { ...buildWrapUpEnv(invocationMetadata, running), ...execCommand.env };
