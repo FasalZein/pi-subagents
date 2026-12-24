@@ -7,7 +7,13 @@ import type {
 	SubagentResult,
 	WaitParams,
 } from "../types.ts";
-import { formatContextExitNotice, formatFinalContextUsage, formatSessionRef } from "./final-context-usage.ts";
+import {
+	formatContextExitNotice,
+	formatFinalContextUsage,
+	formatMissingResultBody,
+	formatSessionRef,
+} from "./final-context-usage.ts";
+import { contextLimitHandoff } from "./resume-context-handoff.ts";
 import { hasRealSubagentOutput, type SubagentToolResult } from "./state.ts";
 import type { TrackedSubagentMatch, WaitRuntime } from "./wait.ts";
 import {
@@ -120,10 +126,7 @@ function getSubagentWaitPingResult(running: RunningSubagent, result: SubagentRes
 				type: "text",
 				text:
 					`Sub-agent "${running.name}" requested help and exited. ` +
-					(result.sessionFile
-						? `Resume it with subagent_resume using sessionFile ${result.sessionFile}.` +
-							formatUnconfirmedResumeCaution(result)
-						: "It kept no session file, so it cannot be resumed; launch a new subagent.") +
+					formatPingNextStep(result) +
 					`\n\nMessage from the subagent:\n${result.ping?.message ?? ""}` +
 					worktreeNote +
 					formatUnconfirmedStopWarning(result) +
@@ -134,14 +137,22 @@ function getSubagentWaitPingResult(running: RunningSubagent, result: SubagentRes
 	} satisfies SubagentToolResult;
 }
 
+function formatPingNextStep(result: SubagentResult) {
+	if (!result.sessionFile) return "It kept no session file, so it cannot be resumed; launch a new subagent.";
+
+	const handoff = contextLimitHandoff(result.sessionFile, { question: true });
+
+	if (handoff) return `Session: ${result.sessionFile}. ${handoff}`;
+
+	return (
+		`Resume it with subagent_resume using sessionFile ${result.sessionFile}.` + formatUnconfirmedResumeCaution(result)
+	);
+}
+
 function formatWaitFailureBody(cached: CompletedSubagentResult) {
 	return hasRealSubagentOutput(cached)
 		? `Last output before the failure (may be incomplete — verify before trusting):\n\n${cached.summary}`
-		: cached.contextExhausted
-			? `The subagent did not produce a result, and its context window is spent. ` +
-				`A fresh subagent is usually better than resuming this session.`
-			: `The subagent did not produce a result. You can retry by launching a new ` +
-				`subagent or resume the session with subagent_resume.`;
+		: formatMissingResultBody(cached);
 }
 
 function formatWaitPlainOutcome(cached: CompletedSubagentResult, refs: string) {

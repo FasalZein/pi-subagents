@@ -56,6 +56,7 @@
 		"@earendil-works/pi-ai": "^1.8.0",
 		"@earendil-works/pi-coding-agent": "^1.8.0",
 		"@earendil-works/pi-tui": "^1.8.0",
+		"@hegeldev/hegel": "0.6.2",
 		"@interfere/landmines": "0.3.1",
 		"@oxlint/plugins": "1.94.0",
 		"@types/node": "^25.9.1",

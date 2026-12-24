@@ -8,6 +8,7 @@ import {
 	type AssistantContextSnapshot,
 } from "../session/session.ts";
 import { endedUnderContextPressure } from "../session/completion-reason.ts";
+import { contextLimitHandoff } from "./resume-context-handoff.ts";
 import type { RunningSubagent } from "../types.ts";
 
 export interface FinalContextUsage {
@@ -18,7 +19,11 @@ export interface FinalContextUsage {
 	errorMessage?: string;
 }
 
-export function formatResumableSessionRef(sessionFile: string) {
+export function formatResumableSessionRef(sessionFile: string, options: { question?: boolean } = {}) {
+	const handoff = contextLimitHandoff(sessionFile, options);
+
+	if (handoff) return `\n\nSession: ${sessionFile}\nResume: refused. ${handoff}`;
+
 	return `\n\nSession: ${sessionFile}\nResume: subagent_resume with this sessionFile`;
 }
 
@@ -31,7 +36,29 @@ export function formatSessionRef(
 
 	if (result.timeoutBlocksResume) return "";
 
+	const handoff = contextLimitHandoff(result.sessionFile);
+
+	if (handoff) return `\n\nSession: ${result.sessionFile}\nResume: refused. ${handoff}`;
+
 	return `${formatResumableSessionRef(result.sessionFile)}${result.timedOut ? "; the same time limit applies again." : ""}`;
+}
+
+export function formatMissingResultBody(result: { contextExhausted?: boolean; sessionFile?: string }) {
+	if (result.contextExhausted) {
+		return (
+			`The subagent did not produce a result, and its context window is spent. ` +
+			`A fresh subagent is usually better than resuming this session.`
+		);
+	}
+
+	if (contextLimitHandoff(result.sessionFile)) {
+		return "The subagent did not produce a result. Retry by launching a new subagent; its context is too large to resume.";
+	}
+
+	return (
+		`The subagent did not produce a result. You can retry by launching a new ` +
+		`subagent or resume the session with subagent_resume.`
+	);
 }
 
 function formatCompactTokens(tokens: number) {

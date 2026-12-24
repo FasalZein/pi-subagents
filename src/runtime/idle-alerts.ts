@@ -188,6 +188,7 @@ export interface IdleAlertFacts {
 	child: Pick<RunningSubagent, "id" | "name" | "agent" | "mode">;
 	state: ChildStateSnapshot;
 	call: ChildRunningTool;
+	overResumeLimit?: boolean;
 	silenceMs: number;
 	thresholdMs: number;
 	next: IdleAlertNext;
@@ -268,9 +269,15 @@ function outputText(facts: IdleAlertFacts) {
 	return [`  ${ran}; last output ${ago} ago:`, ...lines.map((line) => `  | ${oneLine(line)}`)];
 }
 
+export function killAdvice(overResumeLimit: boolean | undefined) {
+	return overResumeLimit
+		? "stop it with subagent_kill, then start a new helper with the report and its branch (its context is above 350k, so it cannot be resumed)"
+		: "stop it with subagent_kill, then subagent_resume it with guidance";
+}
+
 function actionLines(facts: IdleAlertFacts) {
 	const { child, state, call } = facts;
-	const kill = `stop it with subagent_kill, then subagent_resume it with guidance`;
+	const kill = killAdvice(facts.overResumeLimit);
 	const pending = state.interrupt !== undefined && state.interrupt.resumedAt === undefined;
 
 	if (pending) {
