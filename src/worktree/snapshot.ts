@@ -85,11 +85,6 @@ async function listFlaggedEntries(topLevel: string) {
 	return flagged;
 }
 
-interface NestedRepository {
-	folder: string;
-	hasCommit: boolean;
-}
-
 async function listNestedRepositories(topLevel: string, env: Readonly<Record<string, string>>) {
 	const untracked = splitNul(await git(topLevel, ["ls-files", "-z", "-o", "--exclude-standard"], { env }));
 	const folders = untracked.flatMap((path) => (path.endsWith("/") ? [path.slice(0, -1)] : []));
@@ -117,8 +112,19 @@ async function cacheFoldersInside(topLevel: string) {
 	});
 }
 
-function addAllArgs(nested: readonly NestedRepository[], excludedFolders: readonly string[]) {
-	const folders = [...nested.flatMap(({ folder, hasCommit }) => (hasCommit ? [] : [folder])), ...excludedFolders];
+// WARNING: git 2.56 fails `add -A` when an exclude pathspec names an ignored folder, so exclude only folders git would add.
+async function foldersGitWouldAdd(topLevel: string, folders: readonly string[], env: Readonly<Record<string, string>>) {
+	const outcomes = await Promise.all(
+		folders.map(async (folder) => ({
+			folder,
+			ignored: (await runGit(topLevel, ["check-ignore", "-q", "--no-index", "--", folder], { env })).status === 0,
+		})),
+	);
+
+	return outcomes.flatMap(({ folder, ignored }) => (ignored ? [] : [folder]));
+}
+
+function addAllArgs(folders: readonly string[]) {
 	const excludes = folders.map((folder) => `:(exclude,literal)${folder}`);
 
 	return excludes.length === 0 ? ["add", "-A"] : ["add", "-A", "--", ".", ...excludes];
@@ -167,7 +173,10 @@ async function writeSnapshotTree(topLevel: string) {
 			});
 		}
 
-		await git(topLevel, addAllArgs(nested, cacheFolders), { env: { ...env, ...PATHSPEC_ENV } });
+		const withoutCommit = nested.flatMap(({ folder, hasCommit }) => (hasCommit ? [] : [folder]));
+		const excluded = await foldersGitWouldAdd(topLevel, [...withoutCommit, ...cacheFolders], env);
+
+		await git(topLevel, addAllArgs(excluded), { env: { ...env, ...PATHSPEC_ENV } });
 		const tree = (await git(topLevel, ["write-tree"], { env })).trim();
 
 		return { tree, unsavedFolders: nested.map(({ folder }) => folder).toSorted() } satisfies SnapshotTree;
