@@ -4,7 +4,10 @@ import { launchBackgroundSubagentWithRuntime } from "../../src/launch/background
 import { getSubagentsExtensionPath } from "../../src/launch/prep.ts";
 import { resumeSubagentSession } from "../../src/runtime/resume-service.ts";
 import { restartSubagentForTimeoutWrapUp } from "../../src/runtime/timeout-wrap-up.ts";
+import type { PersistedSubagentLaunchMetadata } from "../../src/session/session-files.ts";
 import type { JsonObject } from "../../src/session/session-json.ts";
+import { execCommandOptInEnv, getSubagentToolLaunchArgs } from "../../src/tools/policy.ts";
+import { SPAWNING_TOOL_NAMES } from "../../src/tools/tool-names.ts";
 import type { RunningSubagent } from "../../src/types.ts";
 import {
 	afterEach,
@@ -245,52 +248,118 @@ void describe("exec_command opt-in for a child that cannot spawn: resume", () =>
 	});
 });
 
-void describe("exec_command opt-in for a child that cannot spawn: timeout wrap-up", () => {
-	void it("gives the wrap-up run no exec_command, as for a spawning child, whose wrap-up denies the spawning tools", async () => {
-		const dir = createTestDir();
-		const read = captureLaunches(dir);
-		setEnv(OPT_IN, "1");
-		const sessionFile = join(dir, "child.jsonl");
-		writeFileSync(
-			sessionFile,
-			`${JSON.stringify({ type: "session", version: 3, id: "child", timestamp: "", cwd: dir })}\n`,
-		);
+function wrapUpRecord(dir: string, metadata: Partial<PersistedSubagentLaunchMetadata>) {
+	const sessionFile = join(dir, "child.jsonl");
 
-		const record: RunningSubagent = {
-			id: "wrap-child",
+	writeFileSync(
+		sessionFile,
+		`${JSON.stringify({ type: "session", version: 3, id: "child", timestamp: "", cwd: dir })}\n`,
+	);
+
+	const record: RunningSubagent = {
+		id: "wrap-child",
+		name: "wrap-child",
+		task: "Long task",
+		mode: "background",
+		executionState: "running",
+		deliveryState: "detached",
+		parentClosePolicy: "terminate",
+		startTime: Date.now(),
+		sessionFile,
+		timeoutBudget: { timeoutSeconds: 10 },
+		timeoutWrapUp: { kind: "timeout", seconds: 10, threshold: 80 },
+		launchMetadata: {
+			version: 1,
+			timestamp: new Date().toISOString(),
 			name: "wrap-child",
-			task: "Long task",
 			mode: "background",
-			executionState: "running",
-			deliveryState: "detached",
+			sessionMode: "standalone",
+			autoExit: false,
 			parentClosePolicy: "terminate",
-			startTime: Date.now(),
-			sessionFile,
-			timeoutBudget: { timeoutSeconds: 10 },
-			timeoutWrapUp: { kind: "timeout", seconds: 10, threshold: 80 },
-			launchMetadata: {
-				version: 1,
-				timestamp: new Date().toISOString(),
-				name: "wrap-child",
-				mode: "background",
-				sessionMode: "standalone",
-				autoExit: false,
-				parentClosePolicy: "terminate",
-				async: true,
-				tools: "read, bash, exec_command",
-				denyTools: ["subagent", "subagent_resume", "subagent_kill"],
-				extensions: ["./some-extension.ts"],
-				noContextFiles: false,
-				noSession: false,
-				cwd: dir,
-			},
-		};
+			async: true,
+			denyTools: [],
+			extensions: ["./some-extension.ts"],
+			noContextFiles: false,
+			noSession: false,
+			cwd: dir,
+			...metadata,
+		},
+	};
 
-		await restartSubagentForTimeoutWrapUp(record, { getShellReadyDelayMs: () => 0 });
-		await exited(record.childProcess);
-		const launch = read();
+	return record;
+}
 
-		assert.equal(launch.optIn, "");
+async function wrapUpWith(metadata: Partial<PersistedSubagentLaunchMetadata>) {
+	const dir = createTestDir();
+	const read = captureLaunches(dir);
+	const record = wrapUpRecord(dir, metadata);
+
+	await restartSubagentForTimeoutWrapUp(record, { getShellReadyDelayMs: () => 0 });
+	await exited(record.childProcess);
+
+	return read();
+}
+
+function toolsArg(argv: readonly string[]) {
+	const at = argv.indexOf("--tools");
+
+	return at === -1 ? [] : (argv[at + 1] ?? "").split(",").filter((name) => name !== "");
+}
+
+const WRAP_UP_DENIED: ReadonlySet<string> = new Set([...SPAWNING_TOOL_NAMES, "subagent_status"]);
+
+function launchToolNames(metadata: Partial<PersistedSubagentLaunchMetadata>, spawns: boolean) {
+	const denied = new Set(metadata.denyTools ?? []);
+	const names = toolsArg(getSubagentToolLaunchArgs(metadata.tools, denied, spawns));
+	const optIn = execCommandOptInEnv(metadata.tools, denied, spawns)[OPT_IN] === "1";
+	const registered = spawns || optIn ? names : names.filter((name) => name !== "exec_command");
+
+	return registered.filter((name) => !WRAP_UP_DENIED.has(name)).toSorted();
+}
+
+function wrapUpToolNames(launch: ChildLaunch) {
+	const names = toolsArg(launch.argv);
+	const registered = launch.optIn === "1" ? names : names.filter((name) => name !== "exec_command");
+
+	return registered.filter((name) => !WRAP_UP_DENIED.has(name)).toSorted();
+}
+
+void describe("timeout wrap-up keeps the tool list of the run it replaces", () => {
+	void it("keeps exec_command for a child that opted in, without loading pi-subagents itself", async () => {
+		setEnv(OPT_IN, "");
+		const metadata = { tools: "read, bash, exec_command", denyTools: ["subagent", "subagent_resume", "subagent_kill"] };
+		const launch = await wrapUpWith(metadata);
+
+		assert.equal(launch.optIn, "1");
+		assert.deepEqual(wrapUpToolNames(launch), launchToolNames(metadata, false));
+		assert.ok(wrapUpToolNames(launch).includes("exec_command"));
 		assert.equal(loadsSubagentsExtension(launch.argv), false, launch.argv.join(" "));
+	});
+
+	void it("keeps exec_command for a child that could spawn, which had it from pi-subagents", async () => {
+		setEnv(OPT_IN, "");
+		const metadata = { tools: "read, bash", spawnBudget: 2 };
+		const launch = await wrapUpWith(metadata);
+
+		assert.equal(launch.optIn, "1");
+		assert.deepEqual(wrapUpToolNames(launch), launchToolNames(metadata, true));
+		assert.ok(wrapUpToolNames(launch).includes("exec_command"));
+		assert.equal(loadsSubagentsExtension(launch.argv), false, launch.argv.join(" "));
+	});
+
+	void it("gives no exec_command to a wrap-up whose child never had it, also with an inherited opt-in", async () => {
+		setEnv(OPT_IN, "1");
+
+		for (const metadata of [
+			{ tools: "read, bash" },
+			{ tools: "read, exec_command", denyTools: ["exec_command"] },
+			{ tools: "read, bash", spawnBudget: 2, denyTools: ["exec_command"] },
+		]) {
+			// oxlint-disable-next-line no-await-in-loop -- one wrap-up after the other: each captures into a fresh dir
+			const launch = await wrapUpWith(metadata);
+
+			assert.equal(launch.optIn, "", JSON.stringify(metadata));
+			assert.deepEqual(wrapUpToolNames(launch), launchToolNames(metadata, metadata.spawnBudget !== undefined));
+		}
 	});
 });

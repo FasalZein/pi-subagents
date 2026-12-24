@@ -30,7 +30,7 @@ import {
 	PI_SUBAGENT_TIMEOUT_WARN_THRESHOLD,
 	PI_SUBAGENT_TIMEOUT_WRAP_UP,
 } from "../tools/timeout-reminders.ts";
-import { PI_SUBAGENT_EXEC_COMMAND, SPAWNING_TOOL_NAMES } from "../tools/tool-names.ts";
+import { SPAWNING_TOOL_NAMES } from "../tools/tool-names.ts";
 import type { RunningSubagent } from "../types.ts";
 import { untilChildSpawns } from "./child-start-wait.ts";
 import { messageRuleEnv, parentIdentityEnv } from "./message-rules.ts";
@@ -43,6 +43,7 @@ import { setWorktreeState } from "./worktree-record-writes.ts";
 import { skipUncountedTime } from "./uncounted-time.ts";
 import { clearStoppedGeneration } from "./worktree-stop-proof.ts";
 import { withinWorktreeRun } from "./worktree-run-end.ts";
+import { wrapUpExecCommandLaunch } from "./wrap-up-exec-command.ts";
 
 export interface TimeoutWrapUpRuntime {
 	getShellReadyDelayMs(): number;
@@ -163,8 +164,6 @@ function applyWrapUpIdentityEnv(env: Record<string, string>, running: RunningSub
 	env.PI_SUBAGENT_SPAWN_BUDGET = "0";
 	env.PI_SUBAGENT_SPAWNABLE = "";
 	env.PI_SUBAGENT_SPAWN_WIDTH_EFFECTIVE = "";
-	// WARNING: blank, never inherited: a wrap-up run calls no tool, so it gets no exec_command, as a spawning child's wrap-up.
-	env[PI_SUBAGENT_EXEC_COMMAND] = "";
 	env.PI_PACKAGE_DIR = "";
 	env.PI_SUBAGENT_CACHE_DIR = getCacheRoot();
 	env.PI_SUBAGENT_PARENT_INBOX = running.parentInbox ?? "";
@@ -202,14 +201,15 @@ async function getWrapUpLaunchParts(running: RunningSubagent, signal?: AbortSign
 	if (running.modelRef) invocationMetadata.modelRef = running.modelRef;
 
 	const extensionArgs = getExtensionLaunchArgs(invocationMetadata.extensions, subagentDonePath, false);
+	const execCommand = wrapUpExecCommandLaunch(invocationMetadata);
 
 	const parityArgs = [
 		...getPersistedPromptLaunchArgs(invocationMetadata),
-		...(await getPersistedSessionParityArgs(invocationMetadata, running.mode, false)),
+		...(await getPersistedSessionParityArgs(execCommand.metadata, running.mode, false)),
 	].filter((arg) => arg !== "--no-session");
 
 	throwIfAborted(signal);
-	const env = buildWrapUpEnv(invocationMetadata, running);
+	const env = { ...buildWrapUpEnv(invocationMetadata, running), ...execCommand.env };
 
 	return {
 		args: [...extensionArgs, ...parityArgs],
