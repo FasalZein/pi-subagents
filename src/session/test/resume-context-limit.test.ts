@@ -133,6 +133,43 @@ void describe("resume context limit", () => {
 			assert.equal(latestResumeContextTokens(entries), kept);
 		}, RUNS));
 
+	void it("lets no compaction on an abandoned branch hide a large current context", () =>
+		hegel.test((tc) => {
+			const current = tc.draw(tokenCounts);
+			const abandonedAfter = drawSteps(tc, 6);
+
+			const entries: JsonObject[] = [
+				{ type: "session", version: 3, id: "s" },
+				{ id: "root", parentId: null, type: "message", message: { role: "user", content: "u" } },
+				{
+					id: "kept",
+					parentId: "root",
+					type: "message",
+					message: { role: "assistant", usage: { totalTokens: current } },
+				},
+				{ id: "gone-compaction", parentId: "root", type: "compaction", summary: "s" },
+				...entriesOf(abandonedAfter)
+					.slice(1)
+					.map((entry, index) =>
+						Object.assign(entry, {
+							id: `gone-${index}`,
+							parentId: index === 0 ? "gone-compaction" : `gone-${index - 1}`,
+						}),
+					),
+				{ id: "leaf", parentId: "kept", type: "message", message: { role: "user", content: "again" } },
+			];
+
+			assert.equal(latestResumeContextTokens(entries), current);
+		}, RUNS));
+
+	void it("reads entries without ids in file order, with the same answer as the id chain", () =>
+		hegel.test((tc) => {
+			const steps = drawSteps(tc);
+			const withoutIds = entriesOf(steps).map(({ id: _id, parentId: _parentId, ...rest }) => rest);
+
+			assert.equal(latestResumeContextTokens(withoutIds), expected(steps));
+		}, RUNS));
+
 	void it("names a new helper, the report and the branch, with its own text for a question", () =>
 		hegel.test((tc) => {
 			const tokens = tc.draw(gs.integers({ minValue: RESUME_CONTEXT_LIMIT + 1, maxValue: 2_000_000 }));
