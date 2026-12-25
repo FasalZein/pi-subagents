@@ -196,7 +196,7 @@ export async function buildChildLaunchPlan(options: ChildLaunchPlanOptions) {
 		requestedModel,
 		params.thinking ?? agentDefs?.thinking ?? options.parentThinking,
 		{
-			resolveAlways: params.model != null,
+			resolveAlways: params.model != null || agentDefs?.modelRouted === true,
 			explicitThinking: params.thinking != null,
 		},
 	);

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { basename, join, resolve } from "node:path";
 import { normalizeVerifierModelRef } from "../vf/model-ref.ts";
 import { getAgentConfigDir } from "./config-dir.ts";
+import { assertRoutedAgentsKnown, readModelRouting, routeAgentDefinition } from "./model-routing.ts";
 import {
 	assertAgentNameIsNotSelectorKeyword,
 	assertMessageRuleAgentsKnown,
@@ -59,6 +60,7 @@ export interface AgentDefaults {
 	env?: string;
 	denyEnv?: string;
 	parentClosePolicy?: "terminate" | "continue";
+	modelRouted?: true;
 	messageTo?: MessageRule;
 	messageFrom?: MessageRule;
 }
@@ -461,6 +463,13 @@ export function getEffectiveAgentDefinitions(baseCwd: string, options: AgentCata
 	}
 
 	for (const definition of agents.values()) assertMessageRuleAgentsKnown(definition, knownNames);
+	const routing = readModelRouting(configDir);
+
+	if (routing) {
+		assertRoutedAgentsKnown(routing, knownNames);
+
+		for (const [name, definition] of agents) agents.set(name, routeAgentDefinition(definition, routing));
+	}
 
 	return [...agents.values()].toSorted((a, b) => a.name.localeCompare(b.name));
 }
