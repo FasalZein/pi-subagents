@@ -18,3 +18,5 @@ docs/adr/*
 !docs/agents/
 .audit/
 .fallow/
+
+dist/
