@@ -3,6 +3,12 @@ import { basename, join, resolve } from "node:path";
 import { normalizeVerifierModelRef } from "../vf/model-ref.ts";
 import { getAgentConfigDir } from "./config-dir.ts";
 import {
+	assertRoutedAccountKnown,
+	assertRoutedAgentsKnown,
+	readModelRouting,
+	routeAgentDefinition,
+} from "./model-routing.ts";
+import {
 	assertAgentNameIsNotSelectorKeyword,
 	assertMessageRuleAgentsKnown,
 	readMessageRuleFields,
@@ -59,6 +65,7 @@ export interface AgentDefaults {
 	env?: string;
 	denyEnv?: string;
 	parentClosePolicy?: "terminate" | "continue";
+	modelRouted?: true;
 	messageTo?: MessageRule;
 	messageFrom?: MessageRule;
 }
@@ -461,6 +468,14 @@ export function getEffectiveAgentDefinitions(baseCwd: string, options: AgentCata
 	}
 
 	for (const definition of agents.values()) assertMessageRuleAgentsKnown(definition, knownNames);
+	const routing = readModelRouting(configDir);
+
+	if (routing) {
+		assertRoutedAgentsKnown(routing, knownNames);
+		assertRoutedAccountKnown(routing, agents.values());
+
+		for (const [name, definition] of agents) agents.set(name, routeAgentDefinition(definition, routing));
+	}
 
 	return [...agents.values()].toSorted((a, b) => a.name.localeCompare(b.name));
 }
