@@ -184,6 +184,7 @@ export interface RunningSubagent {
 	model?: string;
 	modelRef?: string;
 	launchMetadata?: StoredSubagentLaunchMetadata;
+	execCommandInRun?: boolean;
 	parentInbox?: string;
 	treeDirectory?: string;
 	contextLabel?: string;

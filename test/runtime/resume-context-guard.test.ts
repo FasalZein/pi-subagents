@@ -50,6 +50,26 @@ function writeExhaustedSession(dir: string, name: string) {
 	return sessionFile;
 }
 
+function writeSizedSession(dir: string, name: string, contextTokens: number) {
+	const sessionFile = join(dir, name);
+
+	const lines = [
+		{ type: "session", version: 3, id: "s", timestamp: new Date().toISOString(), cwd: dir },
+		{ type: "message", id: "u1", parentId: null, message: { role: "user", content: "work" } },
+		{
+			type: "message",
+			id: "a1",
+			parentId: "u1",
+			message: { role: "assistant", usage: { totalTokens: contextTokens } },
+		},
+		{ type: "message", id: "a2", parentId: "a1", message: { role: "assistant", usage: { totalTokens: 0 } } },
+	];
+
+	writeFileSync(sessionFile, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+
+	return sessionFile;
+}
+
 function createResumeRuntime() {
 	const emptyResult = { name: "", task: "", summary: "", exitCode: 0, elapsed: 0 };
 	const emptyWatch = async () => emptyResult;
@@ -136,6 +156,84 @@ void describe("context-exhausted resume guard", () => {
 			);
 
 			assert.equal(running.sessionFile, sessionFile);
+			assert.ok(running.childProcess, "operator resume should still start the child");
+		} finally {
+			if (originalCommand == null) delete process.env.PI_SUBAGENT_PI_COMMAND;
+			else process.env.PI_SUBAGENT_PI_COMMAND = originalCommand;
+		}
+	});
+
+	void it("refuses a resume above 350,000 tokens, despite a later zero-usage reply, and never starts the child", async () => {
+		const dir = createTestDir();
+		const spawnMarker = join(dir, "child-started.txt");
+
+		const bin = writeExecutable(
+			dir,
+			"marker-pi",
+			`#!/usr/bin/env bash\nprintf started > ${JSON.stringify(spawnMarker)}\n`,
+		);
+
+		const originalCommand = process.env.PI_SUBAGENT_PI_COMMAND;
+		process.env.PI_SUBAGENT_PI_COMMAND = bin;
+
+		try {
+			const sessionFile = writeSizedSession(dir, "large-child.jsonl", 350_001);
+			const tool = registerResumeTool(createResumeRuntime());
+
+			await assert.rejects(
+				() => tool.execute("call-large", { sessionFile }, undefined, undefined, toolContext()),
+				/above the 350k limit for a resume[\s\S]*new helper[\s\S]*report[\s\S]*branch/,
+			);
+			assert.equal(existsSync(spawnMarker), false, "the guard must refuse before any child is started");
+		} finally {
+			if (originalCommand == null) delete process.env.PI_SUBAGENT_PI_COMMAND;
+			else process.env.PI_SUBAGENT_PI_COMMAND = originalCommand;
+		}
+	});
+
+	void it("resumes a session at exactly 350,000 tokens", async () => {
+		const dir = createTestDir();
+		const bin = writeExecutable(dir, "plain-pi", `#!/usr/bin/env bash\nexit 0\n`);
+		const originalCommand = process.env.PI_SUBAGENT_PI_COMMAND;
+		process.env.PI_SUBAGENT_PI_COMMAND = bin;
+
+		try {
+			const sessionFile = writeSizedSession(dir, "edge-child.jsonl", 350_000);
+			const tool = registerResumeTool(createResumeRuntime());
+
+			const result = await withoutAmbientSpawnGrant(() =>
+				tool.execute(
+					"call-edge",
+					{ sessionFile, mode: "background" },
+					undefined,
+					undefined,
+					toolContext({ hasUI: true }),
+				),
+			);
+
+			assert.equal(detailsOf(result).status, "started");
+		} finally {
+			if (originalCommand == null) delete process.env.PI_SUBAGENT_PI_COMMAND;
+			else process.env.PI_SUBAGENT_PI_COMMAND = originalCommand;
+		}
+	});
+
+	void it("leaves the operator overlay path free to resume a session above 350,000 tokens", async () => {
+		const dir = createTestDir();
+		const bin = writeExecutable(dir, "quiet-pi", `#!/usr/bin/env bash\nexit 0\n`);
+		const originalCommand = process.env.PI_SUBAGENT_PI_COMMAND;
+		process.env.PI_SUBAGENT_PI_COMMAND = bin;
+
+		try {
+			const sessionFile = writeSizedSession(dir, "overlay-large.jsonl", 600_000);
+
+			const running = await withoutAmbientSpawnGrant(() =>
+				resumeSubagentSession(
+					{ hasUI: false, trustedProjectCwd: null, sessionFile, mode: "background" },
+					createResumeRuntime(),
+				),
+			);
+
 			assert.ok(running.childProcess, "operator resume should still start the child");
 		} finally {
 			if (originalCommand == null) delete process.env.PI_SUBAGENT_PI_COMMAND;

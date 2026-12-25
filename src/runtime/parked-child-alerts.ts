@@ -1,7 +1,7 @@
 import { agentTag } from "../agents/agent-tag.ts";
 import type { ChildStateSnapshot } from "../session/child-state-sidecar.ts";
 import type { RunningSubagent } from "../types.ts";
-import { formatAlertSilence, formatLimit, type IdleAlertNext } from "./idle-alerts.ts";
+import { formatAlertSilence, formatLimit, type IdleAlertNext, killAdvice } from "./idle-alerts.ts";
 import { earliestJobDeadline, parkedJobText } from "./parked-job-facts.ts";
 
 // WARNING: a pane child without auto-exit waits for a person anyway; only a child whose end waits for its jobs is parked on them.
@@ -50,6 +50,7 @@ export interface ParkedAlertFacts {
 	alert: number;
 	alertsPerTask: number;
 	canMessage: boolean;
+	overResumeLimit?: boolean;
 	now: number;
 }
 
@@ -76,7 +77,7 @@ function declaredLine(state: ChildStateSnapshot) {
 function actionLines(facts: ParkedAlertFacts) {
 	const { child } = facts;
 	const held = child.mode === "background" ? " in its held run" : "";
-	const kill = "stop it with subagent_kill, then subagent_resume it with guidance";
+	const kill = killAdvice(facts.overResumeLimit);
 
 	const wake = facts.canMessage
 		? [

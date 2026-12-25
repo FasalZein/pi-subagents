@@ -5,6 +5,7 @@ import { getSubagentsExtensionPath } from "../../src/launch/prep.ts";
 import { resumeSubagentSession } from "../../src/runtime/resume-service.ts";
 import { restartSubagentForTimeoutWrapUp } from "../../src/runtime/timeout-wrap-up.ts";
 import type { JsonObject } from "../../src/session/session-json.ts";
+import { SPAWNING_TOOL_NAMES } from "../../src/tools/tool-names.ts";
 import type { RunningSubagent } from "../../src/types.ts";
 import {
 	afterEach,
@@ -76,7 +77,7 @@ function loadsSubagentsExtension(argv: string[]) {
 	return argv.some((arg, index) => arg === getSubagentsExtensionPath() && argv[index - 1] === "-e");
 }
 
-async function launchAgent(frontmatter: string) {
+async function launchAgentRun(frontmatter: string) {
 	const dir = createTestDir();
 	const agentRoot = join(dir, "agent-root");
 	mkdirSync(join(agentRoot, "agents"), { recursive: true });
@@ -104,7 +105,11 @@ async function launchAgent(frontmatter: string) {
 
 	await exited(running.childProcess);
 
-	return read();
+	return { launch: read(), running, read };
+}
+
+async function launchAgent(frontmatter: string) {
+	return (await launchAgentRun(frontmatter)).launch;
 }
 
 const NON_SPAWNING = "spawning: false\nextensions: ./some-extension.ts";
@@ -245,52 +250,102 @@ void describe("exec_command opt-in for a child that cannot spawn: resume", () =>
 	});
 });
 
-void describe("exec_command opt-in for a child that cannot spawn: timeout wrap-up", () => {
-	void it("gives the wrap-up run no exec_command, as for a spawning child, whose wrap-up denies the spawning tools", async () => {
+async function wrapUpOf(running: RunningSubagent, read: () => ChildLaunch) {
+	if (!existsSync(running.sessionFile)) {
+		writeFileSync(
+			running.sessionFile,
+			`${JSON.stringify({ type: "session", version: 3, id: "child", timestamp: "", cwd: process.cwd() })}\n`,
+		);
+	}
+
+	running.timeoutBudget = { timeoutSeconds: 10 };
+	running.timeoutWrapUp = { kind: "timeout", seconds: 10, threshold: 80 };
+	await restartSubagentForTimeoutWrapUp(running, { getShellReadyDelayMs: () => 0 });
+	await exited(running.childProcess);
+
+	return read();
+}
+
+function toolsArg(argv: readonly string[]) {
+	const at = argv.indexOf("--tools");
+
+	return at === -1 ? [] : (argv[at + 1] ?? "").split(",").filter((name) => name !== "");
+}
+
+const WRAP_UP_DENIED: ReadonlySet<string> = new Set([...SPAWNING_TOOL_NAMES, "subagent_status"]);
+
+function registeredToolNames(launch: ChildLaunch) {
+	const names = toolsArg(launch.argv);
+	const hasExecCommand = launch.optIn === "1" || names.includes("subagent");
+	const registered = hasExecCommand ? names : names.filter((name) => name !== "exec_command");
+
+	return registered.filter((name) => !WRAP_UP_DENIED.has(name));
+}
+
+void describe("timeout wrap-up keeps the tool list of the run it replaces, in order", () => {
+	void it("keeps exec_command for a child that opted in, without loading pi-subagents itself", async () => {
+		setEnv(OPT_IN, "");
+		const { launch, running, read } = await launchAgentRun(`${NON_SPAWNING}\ntools: read, exec_command, bash`);
+		const wrapUp = await wrapUpOf(running, read);
+
+		assert.equal(wrapUp.optIn, "1");
+		assert.ok(registeredToolNames(wrapUp).includes("exec_command"));
+		assert.deepEqual(registeredToolNames(wrapUp), registeredToolNames(launch));
+		assert.equal(loadsSubagentsExtension(wrapUp.argv), false, wrapUp.argv.join(" "));
+	});
+
+	void it("keeps exec_command, last, for a child that could spawn, which had it from pi-subagents", async () => {
+		setEnv(OPT_IN, "");
+		const { launch, running, read } = await launchAgentRun("spawning: true\ntools: read, bash");
+		const wrapUp = await wrapUpOf(running, read);
+
+		assert.equal(wrapUp.optIn, "1");
+		assert.equal(registeredToolNames(wrapUp).at(-1), "exec_command");
+		assert.deepEqual(registeredToolNames(wrapUp), registeredToolNames(launch));
+	});
+
+	void it("gives no exec_command to a wrap-up whose child never had it, also with an inherited opt-in", async () => {
+		for (const frontmatter of [
+			`${NON_SPAWNING}\ntools: read, bash`,
+			`${NON_SPAWNING}\ntools: read, exec_command\ndeny-tools: exec_command`,
+			"spawning: true\ntools: read, bash\ndeny-tools: exec_command",
+		]) {
+			setEnv(OPT_IN, "");
+			// oxlint-disable-next-line no-await-in-loop -- one launch after the other: each captures into a fresh dir
+			const { launch, running, read } = await launchAgentRun(frontmatter);
+			setEnv(OPT_IN, "1");
+			// oxlint-disable-next-line no-await-in-loop -- the wrap-up follows its own launch
+			const wrapUp = await wrapUpOf(running, read);
+
+			assert.equal(wrapUp.optIn, "", frontmatter);
+			assert.deepEqual(registeredToolNames(wrapUp), registeredToolNames(launch), frontmatter);
+		}
+	});
+
+	void it("follows the run it replaces: a resume that lost spawning had no exec_command, nor does its wrap-up", async () => {
 		const dir = createTestDir();
 		const read = captureLaunches(dir);
-		setEnv(OPT_IN, "1");
-		const sessionFile = join(dir, "child.jsonl");
-		writeFileSync(
-			sessionFile,
-			`${JSON.stringify({ type: "session", version: 3, id: "child", timestamp: "", cwd: dir })}\n`,
+		setEnv("PI_SUBAGENT_SPAWN_BUDGET", "1");
+
+		const sessionFile = writeResumableSession(dir, {
+			tools: "read, bash",
+			spawnBudget: 2,
+			spawnableAgents: true,
+			denyTools: [],
+		});
+
+		const running = await resumeSubagentSession(
+			{ hasUI: false, trustedProjectCwd: null, sessionFile, task: "go" },
+			RESUME_RUNTIME,
 		);
 
-		const record: RunningSubagent = {
-			id: "wrap-child",
-			name: "wrap-child",
-			task: "Long task",
-			mode: "background",
-			executionState: "running",
-			deliveryState: "detached",
-			parentClosePolicy: "terminate",
-			startTime: Date.now(),
-			sessionFile,
-			timeoutBudget: { timeoutSeconds: 10 },
-			timeoutWrapUp: { kind: "timeout", seconds: 10, threshold: 80 },
-			launchMetadata: {
-				version: 1,
-				timestamp: new Date().toISOString(),
-				name: "wrap-child",
-				mode: "background",
-				sessionMode: "standalone",
-				autoExit: false,
-				parentClosePolicy: "terminate",
-				async: true,
-				tools: "read, bash, exec_command",
-				denyTools: ["subagent", "subagent_resume", "subagent_kill"],
-				extensions: ["./some-extension.ts"],
-				noContextFiles: false,
-				noSession: false,
-				cwd: dir,
-			},
-		};
+		await exited(running.childProcess);
+		const resumed = read();
+		const wrapUp = await wrapUpOf(running, read);
 
-		await restartSubagentForTimeoutWrapUp(record, { getShellReadyDelayMs: () => 0 });
-		await exited(record.childProcess);
-		const launch = read();
-
-		assert.equal(launch.optIn, "");
-		assert.equal(loadsSubagentsExtension(launch.argv), false, launch.argv.join(" "));
+		assert.equal(resumed.optIn, "");
+		assert.equal(loadsSubagentsExtension(resumed.argv) && toolsArg(resumed.argv).includes("subagent"), false);
+		assert.equal(wrapUp.optIn, "", "the resumed run had no exec_command, so its wrap-up adds none");
+		assert.equal(toolsArg(wrapUp.argv).includes("exec_command"), false, wrapUp.argv.join(" "));
 	});
 });

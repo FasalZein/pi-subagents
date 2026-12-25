@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isResumeBlockedByContext } from "../session/resume-context-limit.ts";
 import { basename, dirname, join } from "node:path";
 import type {
 	CustomMessageEntryDraft,
@@ -191,6 +192,7 @@ function idleAlert(child: RunningSubagent, state: ChildStateSnapshot, options: I
 		alert: used,
 		alertsPerTask: IDLE_ALERTS_PER_TASK,
 		canMessage: options.canMessage,
+		overResumeLimit: isResumeBlockedByContext(child.sessionFile),
 		now: options.now,
 	});
 
@@ -229,6 +231,7 @@ function parkedAlert(child: RunningSubagent, state: ChildStateSnapshot, options:
 		alert: used,
 		alertsPerTask: IDLE_ALERTS_PER_TASK,
 		canMessage: options.canMessage,
+		overResumeLimit: isResumeBlockedByContext(child.sessionFile),
 		now: options.now,
 	});
 
@@ -263,7 +266,7 @@ function streakAlert(child: RunningSubagent, state: ChildStateSnapshot) {
 
 	return {
 		customType: ATTENTION_ALERT_MESSAGE_TYPE,
-		content: streakAlertText(child, state, details),
+		content: streakAlertText(child, state, details, isResumeBlockedByContext(child.sessionFile)),
 		display: true,
 		details,
 	} satisfies AttentionAlertMessage;

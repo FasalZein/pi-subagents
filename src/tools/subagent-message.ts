@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { MessageKind } from "../session/inbox.ts";
+import { type MessageKind, sessionPathForInbox } from "../session/inbox.ts";
+import { isResumeBlockedByContext } from "../session/resume-context-limit.ts";
 import {
 	awaitInterruptAck,
 	deliveredWithoutStopText,
@@ -152,6 +153,8 @@ async function interruptResult(
 		recipient.label,
 		receipt.messageId,
 		await awaitInterruptAck(recipient.inbox, receipt.messageId, { signal }),
+		Date.now(),
+		isResumeBlockedByContext(sessionPathForInbox(recipient.inbox)),
 	);
 }
 

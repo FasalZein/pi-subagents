@@ -3,6 +3,7 @@ import type { CompletedSubagentResult, RunningSubagent, SubagentPingMessageDetai
 import {
 	formatContextExitNotice,
 	formatFinalContextUsage,
+	formatMissingResultBody,
 	formatResumableSessionRef,
 	formatSessionRef,
 } from "./final-context-usage.ts";
@@ -188,7 +189,7 @@ function deliverSubagentPing(
 	ping: NonNullable<SubagentResult["ping"]>,
 	formatElapsed: (elapsed: number) => string,
 ) {
-	const sessionRef = result.sessionFile ? formatResumableSessionRef(result.sessionFile) : "";
+	const sessionRef = result.sessionFile ? formatResumableSessionRef(result.sessionFile, { question: true }) : "";
 
 	const worktreeNote = deliverWorktreeNote(result);
 
@@ -263,11 +264,7 @@ function getProviderErrorContent(
 ) {
 	const resultBody = hasRealSubagentOutput(completed)
 		? `Last output before the failure (may be incomplete — verify before trusting):\n\n${completed.summary}`
-		: completed.contextExhausted
-			? `The subagent did not produce a result, and its context window is spent. ` +
-				`A fresh subagent is usually better than resuming this session.`
-			: `The subagent did not produce a result. You can retry by launching a new ` +
-				`subagent or resume the session with subagent_resume.`;
+		: formatMissingResultBody(completed);
 
 	return (
 		`Sub-agent "${completed.name}" failed after ${formatElapsed(completed.elapsed)} ` +

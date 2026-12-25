@@ -2,6 +2,7 @@ import type { MessageRule } from "../agents/message-rule-syntax.ts";
 import type { MessageKind } from "../session/inbox.ts";
 import type { MessageAddress } from "./message-family.ts";
 import { ruleMatches } from "./message-rules.ts";
+import { contextLimitHandoff } from "./resume-context-handoff.ts";
 import { groupHint, otherGroupSpellings, parseGroupAddress } from "./group-address.ts";
 import {
 	groupCollisionRefusal,
@@ -43,6 +44,10 @@ function stoppedRefusal(member: TreeMember) {
 	if (!member.sessionFile) {
 		return `${ended} It ran with no-session and kept no session file, so it cannot be resumed; launch a new subagent and put the message in its task.`;
 	}
+
+	const handoff = contextLimitHandoff(member.sessionFile);
+
+	if (handoff) return `${ended} ${handoff} Put the message in its task.`;
 
 	return `${ended} Use subagent_resume with sessionFile ${member.sessionFile} and put the message in its task.`;
 }

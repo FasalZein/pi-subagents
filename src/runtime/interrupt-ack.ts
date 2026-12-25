@@ -1,6 +1,7 @@
 import { type ChildStateSnapshot, readChildStateSidecar } from "../session/child-state-sidecar.ts";
 import { sessionPathForInbox, takeInterruptAck } from "../session/inbox.ts";
 import { SUBAGENT_LAUNCH_TOOL_NAMES } from "../tools/tool-names.ts";
+import { killAdvice } from "./idle-alerts.ts";
 import { UNREADABLE_LETTER } from "./incoming-letter.ts";
 import { describeStoppedCalls, formatRan } from "./run-interrupt.ts";
 
@@ -85,13 +86,20 @@ function grandchildNote(interrupt: ChildInterrupt | undefined) {
 		: "";
 }
 
-export function interruptAckText(label: string, letterId: string, ack: InterruptAck, now = Date.now()) {
+export function interruptAckText(
+	label: string,
+	letterId: string,
+	ack: InterruptAck,
+	now = Date.now(),
+	overResumeLimit = false,
+) {
 	if (ack.resumed) {
 		return `Interrupted ${label}: ${stoppedText(ack.interrupt)}; your message started its next run.${grandchildNote(ack.interrupt)} Message id: ${letterId}.`;
 	}
 
-	const kill =
-		"The child is not killed; if it must stop now, use subagent_kill and then subagent_resume with the message.";
+	const kill = overResumeLimit
+		? `The child is not killed; if it must stop now, ${killAdvice(true)}, and put the message in its task.`
+		: "The child is not killed; if it must stop now, use subagent_kill and then subagent_resume with the message.";
 
 	if (ack.stillRunning) {
 		const ran = formatRan(now - ack.stillRunning.startedAt);

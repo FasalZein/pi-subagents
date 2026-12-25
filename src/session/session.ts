@@ -142,7 +142,7 @@ export interface AssistantContextSnapshot {
 
 const CONTEXT_USAGE_PARTS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
-function contextTokensFromUsage(usage: JsonObject) {
+export function contextTokensFromUsage(usage: JsonObject) {
 	const total = readJsonNumber(usage.totalTokens);
 
 	if (total !== undefined) return total;

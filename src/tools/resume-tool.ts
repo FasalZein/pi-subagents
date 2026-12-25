@@ -4,6 +4,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { endedUnderContextPressure } from "../session/completion-reason.ts";
 import { readSubagentTimeoutSidecar } from "../session/timeout-sidecar.ts";
+import { contextLimitHandoff } from "../runtime/resume-context-handoff.ts";
 import { type ResumeServiceRuntime, resumeSubagentSession } from "../runtime/resume-service.ts";
 import { trustedAgentProjectCwd } from "../agents/project-agent-trust.ts";
 import {
@@ -34,6 +35,12 @@ function assertResumeAllowed(sessionFile: string) {
 			"This sub-agent stopped early as instructed by its context-warning policy, and its context window is spent. " +
 				"Resuming gives it no room to work. Launch a fresh sub-agent with the remaining work instead.",
 		);
+	}
+
+	const handoff = contextLimitHandoff(sessionFile);
+
+	if (handoff) {
+		throw new Error(`${handoff} If it ended with a question, give the new helper that question and your answer too.`);
 	}
 
 	const timedOut = readSubagentTimeoutSidecar(sessionFile);

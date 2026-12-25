@@ -18,3 +18,4 @@ docs/adr/*
 !docs/agents/
 .audit/
 .fallow/
+.hegel/

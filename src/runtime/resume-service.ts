@@ -25,6 +25,7 @@ import { parseSpawnEnv } from "../spawn/policy.ts";
 import type { RunningSubagent, SubagentResult } from "../types.ts";
 import { assertNotVerifierAttemptSession } from "../vf/run/attempt-session.ts";
 import { buildResumeEnvVars } from "./resume-env.ts";
+import { runHadExecCommand } from "./wrap-up-exec-command.ts";
 import { buildResumedRunningRecord } from "./resume-running-record.ts";
 import { claimResumeStart, matchSessionFile, seeRunningSession, type SessionMatch } from "./resume-starts.ts";
 import { ChildNotStartedError, deliverResumedBackground, deliverResumedInteractive } from "./resume-delivery.ts";
@@ -523,6 +524,7 @@ async function resumeClaimedSession(
 			treeDirectory: resumeEnvVars.PI_SUBAGENT_TREE_DIR,
 			runUsageFiles: runUsageFilesOf(resumeEnvVars),
 			surfaceOwner: resumeSurfaceOwner(parent),
+			execCommandInRun: runHadExecCommand(resumeEnvVars),
 		});
 
 		const delivery = {
