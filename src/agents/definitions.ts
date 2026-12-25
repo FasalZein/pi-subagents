@@ -2,7 +2,12 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { basename, join, resolve } from "node:path";
 import { normalizeVerifierModelRef } from "../vf/model-ref.ts";
 import { getAgentConfigDir } from "./config-dir.ts";
-import { assertRoutedAgentsKnown, readModelRouting, routeAgentDefinition } from "./model-routing.ts";
+import {
+	assertRoutedAccountKnown,
+	assertRoutedAgentsKnown,
+	readModelRouting,
+	routeAgentDefinition,
+} from "./model-routing.ts";
 import {
 	assertAgentNameIsNotSelectorKeyword,
 	assertMessageRuleAgentsKnown,
@@ -467,6 +472,7 @@ export function getEffectiveAgentDefinitions(baseCwd: string, options: AgentCata
 
 	if (routing) {
 		assertRoutedAgentsKnown(routing, knownNames);
+		assertRoutedAccountKnown(routing, agents.values());
 
 		for (const [name, definition] of agents) agents.set(name, routeAgentDefinition(definition, routing));
 	}

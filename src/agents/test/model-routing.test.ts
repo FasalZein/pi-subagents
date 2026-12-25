@@ -105,11 +105,22 @@ void describe("model routing file", () => {
 		["a ref without provider", '{"agents":{"worker":"opus-56"}}', /malformed \(\/agents\/worker/],
 		["a bad until", '{"until":"28.12.2026"}', /malformed \(\/until/],
 		["an impossible date", '{"until":"2026-02-30"}', /not a real local date/],
+		["an account no agent file names", '{"account":"antropic"}', /account 'antropic'.*model-routing\.json/],
 	] as const) {
 		void it(`${label} fails the agent load and names the file`, () => {
 			assert.throws(() => load(routing), message);
 		});
 	}
+
+	void it("a routing path that cannot be read as a file fails the agent load and names the file", () => {
+		const cwd = agentRoot(undefined);
+
+		mkdirSync(join(process.env.PI_CODING_AGENT_DIR ?? "", "model-routing.json"));
+		assert.throws(
+			() => getEffectiveAgentDefinitions(cwd, { trustedProjectCwd: null }),
+			/model routing could not be read.*model-routing\.json/,
+		);
+	});
 
 	void it("until counts through the named day, local time, then the agent files count again", () => {
 		assert.notEqual(parseModelRouting(untilText("2026-12-25"), "f", NOW), null);

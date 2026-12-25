@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -85,12 +85,35 @@ export function parseModelRouting(text: string, path: string, now: Date) {
 	return routing;
 }
 
+function readRoutingText(path: string) {
+	try {
+		return readFileSync(path, "utf8");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+
+		return fail(path, `model routing could not be read (${error instanceof Error ? error.message : String(error)})`);
+	}
+}
+
 export function readModelRouting(configDir: string, now = new Date()) {
 	const path = join(configDir, MODEL_ROUTING_FILE);
+	const text = readRoutingText(path);
 
-	if (!existsSync(path)) return null;
+	return text === undefined ? null : parseModelRouting(text, path, now);
+}
 
-	return parseModelRouting(readFileSync(path, "utf8"), path, now);
+export function assertRoutedAccountKnown(routing: ModelRouting, definitions: Iterable<AgentDefaults>) {
+	const { account } = routing;
+
+	if (account === undefined) return;
+
+	for (const definition of definitions) {
+		const refs = [definition.model, ...parseAllowedModels(definition.allowedModels)];
+
+		if (refs.some((ref) => ref?.startsWith(`${account}/`))) return;
+	}
+
+	fail(routing.path, `model routing account '${account}' is named in no agent file's model or allowed-models`);
 }
 
 export function assertRoutedAgentsKnown(routing: ModelRouting, knownNames: ReadonlySet<string>) {
