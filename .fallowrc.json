@@ -1,6 +1,7 @@
 {
 	"$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-	"entry": ["src/index.ts"],
+	// scripts/build-bundle.mjs runs by hand with bun (speed-bundle experiment), outside package.json scripts.
+	"entry": ["src/index.ts", "scripts/build-bundle.mjs"],
 	// Every test file is an entry point (`npm test` runs `test/**/*.test.ts`), so entry files get no free pass for their exports.
 	"includeEntryExports": true,
 	// Entry exports that something outside the import graph reads.
