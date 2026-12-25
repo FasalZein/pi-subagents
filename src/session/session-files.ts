@@ -9,6 +9,7 @@ import type { AgentDefaults } from "../agents/definitions.ts";
 import type { HerdrPlacementPolicy } from "../mux/herdr-placement-policy.ts";
 import type { ParentClosePolicy, SessionEntryLike, SubagentParamsInput } from "../types.ts";
 import { isJsonObject, type JsonValue, parseJson, readJsonString } from "./session-json.ts";
+import { SUBAGENT_LAUNCH_METADATA_CUSTOM_TYPE } from "./launch-metadata-type.ts";
 import { isSwarmLeadMessageType } from "../swarm/swarm-message-types.ts";
 import { sessionSidecarPath } from "./session-sidecars.ts";
 
@@ -140,7 +141,7 @@ export type StoredPolicyField =
 	| "messageTo"
 	| "messageFrom";
 
-export const SUBAGENT_LAUNCH_METADATA_CUSTOM_TYPE = "pi-subagents_launch_metadata";
+export { SUBAGENT_LAUNCH_METADATA_CUSTOM_TYPE };
 
 const ENTRY_MARKER_SCHEMA = Type.Object({
 	type: Type.Optional(Type.Unknown()),

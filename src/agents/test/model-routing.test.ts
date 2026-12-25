@@ -1,6 +1,6 @@
 import { buildChildLaunchPlan } from "../../launch/child-launch-plan.ts";
 import { getEffectiveAgentDefinitions } from "../definitions.ts";
-import { parseModelRouting, routeAgentDefinition } from "../model-routing.ts";
+import { checkRoutingWithoutTypebox, parseModelRouting, routeAgentDefinition } from "../model-routing.ts";
 import {
 	afterEach,
 	assert,
@@ -156,5 +156,54 @@ void describe("model routing file", () => {
 		});
 
 		assert.equal(explicit.effectiveModel, "cpa/opus-56");
+	});
+});
+
+void describe("model routing without typebox", () => {
+	const inputs = [
+		{},
+		{ until: "2026-12-31", account: "anthropic", agents: { worker: "cpa/opus-56:medium" }, note: "n" },
+		{ until: "2026-12-31T09:30" },
+		{ until: "28.12.2026" },
+		{ until: 5 },
+		{ account: "-bad" },
+		{ account: "ok.acct_1" },
+		{ account: ["anthropic"] },
+		{ agents: { worker: "opus-56" } },
+		{ agents: { worker: "cpa/opus 56" } },
+		{ agents: { worker: 3 } },
+		{ agents: [] },
+		{ agents: "cpa/opus-56" },
+		{ note: 1 },
+		{ agent: {} },
+		[],
+		null,
+		"text",
+		7,
+	];
+
+	void it("accepts and rejects the same files as the typebox schema, and reads the same routing", () => {
+		for (const input of inputs) {
+			const text = JSON.stringify(input);
+			let typeboxResult: string;
+
+			try {
+				const routing = parseModelRouting(text, "/r/model-routing.json", new Date(2026, 0, 1));
+
+				typeboxResult = JSON.stringify(routing && { account: routing.account, agents: [...routing.agents] });
+			} catch (error) {
+				typeboxResult = "rejected";
+				assert.match(String(error), /model routing is malformed/, text);
+			}
+
+			const manual = checkRoutingWithoutTypebox(JSON.parse(text));
+
+			const manualResult =
+				"problem" in manual
+					? "rejected"
+					: JSON.stringify({ account: manual.file.account, agents: Object.entries(manual.file.agents ?? {}) });
+
+			assert.equal(manualResult, typeboxResult, text);
+		}
 	});
 });
